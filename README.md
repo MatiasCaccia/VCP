@@ -1,266 +1,344 @@
-# Gym Exercise Classification with TFC-GCN
-
-> Trabajo Final — Visión y Percepción Computarizada (MIA304)  
-> Maestría en Inteligencia Artificial — Universidad de San Andrés  
-> Autor: Matías Caccia · mcaccia@udesa.edu.ar · Abril 2026
-
-Clasificación automática de **18 ejercicios de gimnasio** a partir de video, usando esqueletos extraídos con MediaPipe y la arquitectura **TFC-GCN** (Temporal Feature Cross-Extraction Graph Convolutional Network).
-
-**Resultado:** 87.87% accuracy en test set — igual al 87.9% reportado en el paper original sobre NTU RGB+D60.
-
----
-
-## Tabla de Contenidos
-
-- [Descripción](#descripción)
-- [Estructura del Proyecto](#estructura-del-proyecto)
-- [Instalación](#instalación)
-- [Uso](#uso)
-- [Pipeline](#pipeline)
-- [Resultados](#resultados)
-- [Visualización de Landmarks](#visualización-de-landmarks)
-- [Documentación](#documentación)
-- [Referencias](#referencias)
+<p align="center">
+  <h1 align="center">🏋️ Gym Exercise Classification with TFC-GCN</h1>
+  <p align="center">
+    Skeleton-based action recognition using MediaPipe landmarks and a lightweight Graph Convolutional Network
+  </p>
+  <p align="center">
+    <img src="https://img.shields.io/badge/Python-3.10%2B-blue?logo=python&logoColor=white" />
+    <img src="https://img.shields.io/badge/PyTorch-2.1%2B-orange?logo=pytorch&logoColor=white" />
+    <img src="https://img.shields.io/badge/MediaPipe-0.10%2B-green?logo=google&logoColor=white" />
+    <img src="https://img.shields.io/badge/Accuracy-87.87%25-brightgreen" />
+    <img src="https://img.shields.io/badge/Parameters-193K-lightgrey" />
+    <img src="https://img.shields.io/badge/Classes-18-blueviolet" />
+  </p>
+</p>
 
 ---
 
-## Descripción
+## Overview
 
-El pipeline convierte videos crudos en predicciones de clase en cuatro etapas:
+This project classifies **18 gym exercises** from short video clips (~1.5s) using only skeleton keypoints — no raw pixels, no background, no clothing. The approach mirrors how a physical therapist assesses movement: by observing *how the body moves*, not what it looks like.
 
-```
-Videos MP4  →  Curado/Splits  →  Esqueletos MediaPipe  →  TFC-GCN  →  Clase predicha
-  3.088 vids      2.214 vids         2.126 tensores        0.19M params    87.87% acc
-```
+The pipeline extracts 33 body landmarks per frame using **MediaPipe PoseLandmarker**, computes three complementary skeleton features (J, B, C), and classifies them with **TFC-GCN** — a lightweight graph convolutional network with only **193K parameters**.
 
-Para cada video se extraen **33 landmarks** con MediaPipe PoseLandmarker y se computan tres features basadas en el paper TFC-GCN:
-
-| Feature | Ecuación | Descripción |
-|---|---|---|
-| **J** (Joint position) | `x[i] − center_hips` | Posición relativa al midpoint de caderas |
-| **B** (Bone vector) | `x[i] − x[parent(i)]` | Vector 3D de cada hueso |
-| **C** (Relative displacement) | `x[t−1,i] − center[t+1]` | Velocidad relativa entre frames |
-
-El tensor final por video tiene shape `(9, 32, 33)` — 9 canales (J+B+C), 32 frames, 33 joints.
-
----
-
-## Estructura del Proyecto
-
-```
-TP/
-├── 01_prepare_dataset.py     # Curado, balanceo (undersample) y splits 70/15/15
-├── 02_extract_pose.py        # Extracción de poses MediaPipe + features J, B, C
-├── 03_tfc_gcn_model.py       # Arquitectura TFC-GCN (193.664 parámetros)
-├── 04_train.py               # Entrenamiento SGD+Nesterov + warmup + cosine decay
-├── 05_evaluate.py            # Evaluación: accuracy, F1, confusion matrix
-├── main.py                   # Orquestador del pipeline completo
-│
-├── analyze_dataset.py        # Análisis estadístico del dataset (genera plots 01–08)
-├── analyze_features.py       # Análisis de features extraídas (genera plots 09–14)
-│
-├── landmark_viz/
-│   └── visualize_landmarks.py  # Genera videos con landmarks superpuestos
-│
-├── processed_data/
-│   ├── metadata.json           # Rutas, labels y splits de todos los videos
-│   └── analysis/               # Plots generados por analyze_dataset.py y analyze_features.py
-│
-├── results/
-│   ├── metrics.json            # Métricas del test set
-│   ├── report.txt              # Reporte por clase
-│   ├── confusion_matrix.png    # Matriz de confusión normalizada
-│   ├── training_curves.png     # Curvas loss/accuracy train-val
-│   └── history.json            # Historial por época
-│
-├── articles/                   # Papers de referencia (PDF)
-│
-├── INFORME_FINAL.md            # Informe académico integrador
-├── PRESENTACION.md             # Guía narrativa para la presentación
-├── REPORTE_DATASET.md          # Reporte detallado de la Etapa 1
-├── REPORTE_EXTRACCION.md       # Reporte detallado de la Etapa 2
-├── REPORTE_ENTRENAMIENTO.md    # Reporte detallado de la Etapa 3
-│
-├── requirements.txt
-└── setup_env.sh
-```
-
-> **No incluidos en el repo** (ver `.gitignore`): `raw_datasets/` (21 GB), `processed_data/features/` (84 MB de .npy), `venv/`, pesos del modelo (`best_model.pth`), modelo MediaPipe (`.task`), videos de visualización.
-
----
-
-## Instalación
-
-```bash
-# 1. Clonar el repo
-git clone <url-del-repo>
-cd TP
-
-# 2. Crear entorno virtual e instalar dependencias
-python3 -m venv venv
-source venv/bin/activate          # Windows: venv\Scripts\activate
-pip install -r requirements.txt
-
-# 3. El modelo de MediaPipe se descarga automáticamente al primer uso
-#    (pose_landmarker_lite.task, ~15 MB desde el CDN de Google)
-```
-
-**Requisitos de sistema:** Python 3.10–3.14 · CPU moderna (GPU opcional) · ~500 MB de espacio libre (más el dataset)
-
----
-
-## Uso
-
-### Pipeline completo (recomendado)
-
-```bash
-source venv/bin/activate
-python main.py
-```
-
-Ejecuta las cinco etapas en orden: preparación → extracción → entrenamiento → evaluación.
-
-### Paso a paso
-
-```bash
-# Etapa 1: Curado y splits del dataset
-python 01_prepare_dataset.py
-
-# Etapa 2: Extracción de poses y features (tarda ~40 min en CPU)
-python 02_extract_pose.py --metadata processed_data/metadata.json --output processed_data/features
-
-# Etapa 3: Entrenamiento (tarda ~43 min en CPU, 100 épocas)
-python 04_train.py --metadata processed_data/metadata.json --output results \
-                   --epochs 100 --batch-size 32 --lr 0.1 --warmup 10
-
-# Etapa 4: Evaluación sobre el test set
-python 05_evaluate.py --metadata processed_data/metadata.json \
-                      --checkpoint results/best_model.pth --output results
-```
-
-### Análisis exploratorio
-
-```bash
-# Análisis del dataset (genera plots 01–08 en processed_data/analysis/)
-python analyze_dataset.py
-
-# Análisis de features extraídas (genera plots 09–14)
-python analyze_features.py
-```
-
-### Visualización de landmarks
-
-```bash
-# Un video por cada una de las 18 clases (side-by-side: overlay + esqueleto puro)
-python landmark_viz/visualize_landmarks.py \
-    --all-classes \
-    --metadata processed_data/metadata.json \
-    --out-dir landmark_viz/videos
-
-# Un video específico
-python landmark_viz/visualize_landmarks.py \
-    --video "ruta/al/video.mp4" \
-    --label "squat" \
-    --output landmark_viz/videos/mi_video.mp4
-```
+> **Result: 87.87% test accuracy — matching the 87.9% reported in the original paper on NTU RGB+D60**, a dataset 27× larger captured with depth cameras.
 
 ---
 
 ## Pipeline
 
-### Etapa 1 — Curado del Dataset
+```mermaid
+flowchart LR
+    A("📹 Raw Videos\n3,088 MP4\n18 classes") --> B
 
-| Aspecto | Antes | Después |
-|---|---|---|
-| Total de videos | 3.088 | **2.214** |
-| Videos por clase | 123–263 (desbalanceado) | **123 (uniforme)** |
-| Ratio de desbalance | 2.14x | **1.0x** |
-| Split train / val / test | — | **1.548 / 324 / 342** |
+    subgraph B["⚙️ Stage 1 — Curation"]
+        direction TB
+        B1["Discover & count"] --> B2["Undersample to 123/class"]
+        B2 --> B3["Stratified split 70/15/15"]
+    end
 
-Estrategia de balanceo: **undersample** al mínimo de la clase (123 videos), semilla SEED=42.
+    B --> C
 
-### Etapa 2 — Extracción de Poses
+    subgraph C["🦴 Stage 2 — Pose Extraction"]
+        direction TB
+        C1["MediaPipe\n33 landmarks / frame"] --> C2["Sample 32 frames uniform"]
+        C2 --> C3["Compute J, B, C features"]
+        C3 --> C4["Tensor (9, 32, 33)"]
+    end
 
-- **Detección:** MediaPipe PoseLandmarker Tasks API (v0.10+), modelo `lite`, 33 landmarks
-- **Muestreo:** 32 frames equidistantes por video con `np.linspace`
-- **Fill:** forward-fill para frames sin detección; descarte si <50% detectados
-- **Tasa de éxito:** 2.126/2.214 tensores (96%)
-- **Output:** `(9, 32, 33)` float32 por video → 37 KB/tensor → ~77 MB total
+    C --> D
 
-### Etapa 3 — Entrenamiento
+    subgraph D["🧠 Stage 3 — TFC-GCN"]
+        direction TB
+        D1["3-stream input\nJ | B | C"] --> D2["GCNTFCLayer × 4"]
+        D2 --> D3["Global Avg Pool\n+ Dropout"]
+        D3 --> D4["FC → 18 classes"]
+    end
 
-| Hiperparámetro | Valor |
-|---|---|
-| Optimizador | SGD + Nesterov (momentum=0.9) |
-| Learning rate | 0.1 con warmup lineal (10 épocas) + cosine decay |
-| Weight decay | 1×10⁻⁴ |
-| Batch size | 32 |
-| Épocas | 100 |
-| Normalización | Z-score por canal sobre el train set |
-| Augmentation | Flip temporal (50%) + ruido gaussiano σ=0.01 |
+    D --> E("✅ 87.87%\nTest Accuracy")
+
+    style A fill:#2d3748,color:#fff,stroke:#4a5568
+    style E fill:#276749,color:#fff,stroke:#2f855a
+```
 
 ---
 
-## Resultados
+## Skeleton Features — J, B, C
 
-| Métrica | Valor |
+The three input streams capture **complementary views** of the same movement:
+
+```
+Frame t-1          Frame t            Frame t+1
+   ●                  ●                  ●        ← Joint i
+   │                  │                  │
+   ▼                  ▼                  ▼
+
+── J ──────────────────────────────────────────────────────────
+  Position relative to hip midpoint.
+  J[i] = x[t,i] − (x[t,23] + x[t,24]) / 2
+  → Invariant to absolute position and body size.
+
+── B ──────────────────────────────────────────────────────────
+  Bone vector: joint minus its parent in the skeleton tree.
+  B[i] = x[t,i] − x[t, parent(i)]
+  → Captures pose geometry (joint angles, bone lengths).
+
+── C ──────────────────────────────────────────────────────────
+  Relative displacement across time.
+  C[t,i] = x[t−1,i] − center[t+1]
+  → Captures movement dynamics (speed, direction).
+```
+
+Together, J + B + C form a `(9, 32, 33)` float32 tensor per video — **~37 KB each, ~77 MB for the full dataset**.
+
+---
+
+## Architecture — TFC-GCN
+
+```mermaid
+flowchart TB
+    J("x_J\n3 × 32 × 33") --> IC1["Conv 1×1\n3 → 64"]
+    B("x_B\n3 × 32 × 33") --> IC2["Conv 1×1\n3 → 64"]
+    C("x_C\n3 × 32 × 33") --> IC3["Conv 1×1\n3 → 64"]
+
+    IC1 & IC2 & IC3 --> FU["Concat + Fuse\n192 → 64"]
+
+    FU --> L1["GCNTFCLayer  64→64"]
+    L1 --> L2["GCNTFCLayer  64→64"]
+    L2 --> L3["GCNTFCLayer  64→48  stride 2"]
+    L3 --> L4["GCNTFCLayer  48→48  stride 2"]
+
+    L4 --> GAP["Global Avg Pool\n(T × V → 1)"]
+    GAP --> DO["Dropout  p=0.5"]
+    DO --> OUT(["FC 48 → 18\n🎯 class logits"])
+
+    style J fill:#1a365d,color:#fff,stroke:#2b6cb0
+    style B fill:#1a365d,color:#fff,stroke:#2b6cb0
+    style C fill:#1a365d,color:#fff,stroke:#2b6cb0
+    style OUT fill:#276749,color:#fff,stroke:#2f855a
+```
+
+Each **GCNTFCLayer** stacks two operations:
+
+| Component | Role |
 |---|---|
-| **Test Accuracy** | **87.87%** |
+| **GCN** — `D⁻¹/²(A+I)D⁻¹/²⊙M` | Propagates information between anatomically connected joints; M is a learnable mask |
+| **TFC Block** | 4 parallel streams: PointConv · PointConvWithPooling · CrossExtractionConv · GatedCNN (GLU) |
+| **SST-Att** | Spatial-temporal attention that learns *which joints* and *which frames* matter per class |
+
+**Total: 193,664 parameters — fits in under 1 MB.**
+
+---
+
+## Dataset
+
+### Class Distribution — Before & After Balancing
+
+<p align="center">
+  <img src="processed_data/analysis/07_before_after_balance.png" width="700" alt="Before and after balancing"/>
+</p>
+
+The original dataset had a 2.14× imbalance (plank: 263 videos vs. deadlift: 123). After **undersampling to 123 videos/class**:
+
+| | Before | After |
+|---|---:|---:|
+| Total videos | 3,088 | **2,214** |
+| Min videos/class | 123 | **123** |
+| Max videos/class | 263 | **123** |
+| Imbalance ratio | 2.14× | **1.0×** |
+
+### Video Properties
+
+<p align="center">
+  <img src="processed_data/analysis/04_duration_histogram.png" width="420" alt="Duration histogram"/>
+  &nbsp;&nbsp;
+  <img src="processed_data/analysis/08_splits_pie.png" width="300" alt="Train/val/test split"/>
+</p>
+
+- All videos: **25 fps · 1280×720 · ~1.48s (~37 frames)**
+- Splits: **Train 1,548 · Val 324 · Test 342**
+
+---
+
+## Pose Extraction Results
+
+### Detection Rate per Class
+
+<p align="center">
+  <img src="processed_data/analysis/09_detection_rate.png" width="700" alt="MediaPipe detection rate by class"/>
+</p>
+
+**96% overall success rate** (2,126 / 2,214 videos). Classes with the most failures (`incline bench press` 13%, `bench press` 12%) involve lying on a bench — a posture where full-body landmark detection is harder.
+
+### Feature Distributions (J, B, C)
+
+<p align="center">
+  <img src="processed_data/analysis/10_feature_distributions.png" width="700" alt="Feature distributions"/>
+</p>
+
+### Mean Skeleton & Temporal Variance
+
+<p align="center">
+  <img src="processed_data/analysis/11_mean_skeleton.png" width="340" alt="Mean skeleton"/>
+  &nbsp;&nbsp;
+  <img src="processed_data/analysis/12_temporal_variance.png" width="340" alt="Temporal variance heatmap"/>
+</p>
+
+The temporal variance heatmap shows that **feature C (relative displacement) captures the most movement** in hand and foot joints — exactly where gym exercises differ the most.
+
+---
+
+## Training
+
+### Hyperparameters
+
+| Parameter | Value | Source |
+|---|---|---|
+| Optimizer | SGD + Nesterov momentum=0.9 | Paper §4.2 |
+| Learning rate | **0.1** (warmup 10 ep → cosine decay) | Paper §4.2 |
+| Weight decay | 1×10⁻⁴ | Paper §4.2 |
+| Batch size | 32 | — |
+| Epochs | 100 | — |
+| Normalization | Z-score per channel over train set | — |
+| Augmentation | Temporal flip (50%) + Gaussian noise σ=0.01 | — |
+
+> **Key insight:** Training with LR=0.01 (without the paper's LR schedule) reached only **20% val accuracy in 50 epochs**. With LR=0.1 + warmup + z-score normalization: **90.9% val accuracy in 90 epochs**.
+
+### Training Curves
+
+<p align="center">
+  <img src="results/training_curves.png" width="700" alt="Training curves"/>
+</p>
+
+Three distinct phases are visible:
+1. **Warmup (ep 1–10):** LR ramps from 0.01 → 0.1; loss drops rapidly once full LR is reached
+2. **Active learning (ep 10–70):** loss falls from 2.54 → ~0.5, accuracy climbs to ~85%
+3. **Refinement (ep 70–100):** mild overfitting controlled by dropout and weight decay; val_acc stabilizes at 88–91%
+
+---
+
+## Results
+
+### Global Metrics on Test Set
+
+<div align="center">
+
+| Metric | Value |
+|---|---|
+| **Accuracy** | **87.87%** |
 | Precision (weighted) | 88.44% |
 | Recall (weighted) | 87.87% |
 | F1-Score (weighted) | 87.86% |
-| Mejor época (val) | 90 de 100 (val_acc = 90.9%) |
-| Parámetros totales | 193.664 (~0.19M) |
-| Tiempo de entrenamiento | ~43 min (CPU) |
+| Best checkpoint | Epoch 90 — val_acc 90.9% |
 
-**Comparación con el paper original:**
+</div>
 
-| | TFC-GCN [Wang & Deng, 2023] | Este trabajo |
+### Confusion Matrix
+
+<p align="center">
+  <img src="results/confusion_matrix.png" width="720" alt="Normalized confusion matrix"/>
+</p>
+
+The dominant diagonal confirms strong class separation. Off-diagonal errors are **biomechanically interpretable**: confused classes share movement patterns (deadlift ↔ romanian deadlift, incline bench ↔ bench press, tricep dips ↔ push-up).
+
+### Per-class F1
+
+| 🥇 Best | F1 | 🔴 Hardest | F1 |
+|---|---|---|---|
+| t bar row | 1.00 | incline bench press | 0.71 |
+| lateral raise | 0.97 | tricep dips | 0.73 |
+| leg extension | 0.97 | deadlift | 0.76 |
+
+### Comparison with the Original Paper
+
+| | TFC-GCN — Wang & Deng (2023) | This work |
 |---|---|---|
-| Dataset | NTU RGB+D60 (56.880 vids, 60 clases) | Gym Exercises (2.126 vids, 18 clases) |
-| Sensor | Kinect (25 joints) | MediaPipe (33 joints) |
+| Dataset | NTU RGB+D60 · 56,880 videos · 60 classes | Gym Exercises · 2,126 videos · 18 classes |
+| Capture | Kinect depth sensor · 25 joints | Webcam/phone · MediaPipe 33 joints |
+| Parameters | ~0.18M | **0.19M** |
 | **Accuracy** | **87.9%** | **87.87%** |
 
-**Rendimiento por clase:**
+---
 
-| Mejor (F1) | Peor (F1) |
-|---|---|
-| t bar row — 1.00 | incline bench press — 0.71 |
-| lateral raise — 0.97 | tricep dips — 0.73 |
-| leg extension — 0.97 | deadlift — 0.76 |
+## Repository Structure
 
-Los errores son biomecánicamente interpretables: las clases confundidas comparten patrones motores (deadlift ↔ romanian deadlift, incline bench ↔ bench press).
+```
+.
+├── 01_prepare_dataset.py       # Dataset curation, balancing, stratified splits
+├── 02_extract_pose.py          # MediaPipe pose extraction + J/B/C features
+├── 03_tfc_gcn_model.py         # TFC-GCN architecture (193K params)
+├── 04_train.py                 # Training loop — SGD, warmup, cosine decay
+├── 05_evaluate.py              # Test set evaluation — metrics, confusion matrix
+├── main.py                     # End-to-end pipeline orchestrator
+│
+├── analyze_dataset.py          # Dataset statistics & plots (01–08)
+├── analyze_features.py         # Feature analysis & plots (09–14)
+│
+├── landmark_viz/
+│   └── visualize_landmarks.py  # Side-by-side skeleton overlay videos
+│
+├── processed_data/
+│   ├── metadata.json           # All video paths with labels and splits
+│   └── analysis/               # Generated plots (PNG)
+│
+├── results/
+│   ├── metrics.json            # Test set metrics
+│   ├── confusion_matrix.png
+│   ├── training_curves.png
+│   └── history.json            # Per-epoch loss/accuracy
+│
+├── articles/                   # Reference papers (PDF)
+│
+├── INFORME_FINAL.md            # Full academic report
+├── PRESENTACION.md             # Slide-by-slide presentation guide
+├── requirements.txt
+└── .gitignore
+```
+
+> **Not tracked by git** (see `.gitignore`): `raw_datasets/` (21 GB) · `processed_data/features/` (84 MB) · `venv/` · `best_model.pth` · `pose_landmarker_lite.task` · visualization videos
 
 ---
 
-## Visualización de Landmarks
+## Quick Start
 
-Los videos generados en `landmark_viz/videos/` muestran lado a lado:
-- **Izquierda:** video original con esqueleto superpuesto (coloreado por grupo anatómico)
-- **Derecha:** esqueleto puro sobre fondo oscuro
+```bash
+# 1. Clone & install
+git clone <repo-url> && cd <repo>
+python3 -m venv venv && source venv/bin/activate
+pip install -r requirements.txt
 
-Grupos de color: cara (gris) · torso (amarillo) · brazo izq. (azul) · brazo der. (naranja) · pierna izq. (verde) · pierna der. (violeta)
+# 2. Add your dataset at raw_datasets/ then run the full pipeline
+python main.py
+
+# — or step by step —
+python 01_prepare_dataset.py
+python 02_extract_pose.py
+python 04_train.py --lr 0.1 --epochs 100 --warmup 10
+python 05_evaluate.py
+```
+
+### Visualize landmarks on any video
+
+```bash
+# One example per class (side-by-side: overlay + pure skeleton)
+python landmark_viz/visualize_landmarks.py --all-classes \
+       --metadata processed_data/metadata.json --out-dir landmark_viz/videos
+
+# Single video
+python landmark_viz/visualize_landmarks.py \
+       --video path/to/video.mp4 --label "squat" --output out.mp4
+```
 
 ---
 
-## Documentación
-
-| Documento | Descripción |
-|---|---|
-| [`INFORME_FINAL.md`](INFORME_FINAL.md) | Informe académico integrador — etapas, resultados, comparación con el paper, pasos siguientes |
-| [`PRESENTACION.md`](PRESENTACION.md) | Guía slide-por-slide con narrativa y analogías para la presentación |
-| [`REPORTE_DATASET.md`](REPORTE_DATASET.md) | Análisis detallado del dataset: distribución, desbalance, decisiones de curado |
-| [`REPORTE_EXTRACCION.md`](REPORTE_EXTRACCION.md) | Resultados de la extracción de poses: tasas de detección, análisis de features |
-| [`REPORTE_ENTRENAMIENTO.md`](REPORTE_ENTRENAMIENTO.md) | Curvas de entrenamiento, ablaciones, comparación con el paper |
-
----
-
-## Referencias
+## References
 
 1. **Wang K, Deng H.** TFC-GCN: Lightweight Temporal Feature Cross-Extraction Graph Convolutional Network for Skeleton-Based Action Recognition. *Sensors* **2023**, 23, 5593. https://doi.org/10.3390/s23125593
-2. **Dauphin YN, Fan A, Auli M, Grangier D.** Language Modeling with Gated Convolutional Networks. *ICML* 2017.
+2. **Dauphin YN et al.** Language Modeling with Gated Convolutional Networks. *ICML* 2017.
 3. **MediaPipe Pose Landmark Model.** Google LLC, 2023. https://developers.google.com/mediapipe/solutions/vision/pose_landmarker
 
 ---
 
-*MIA304 Visión y Percepción Computarizada — UdeSA, Abril 2026*
+<p align="center">
+  MIA304 Visión y Percepción Computarizada · Universidad de San Andrés · Abril 2026
+</p>
