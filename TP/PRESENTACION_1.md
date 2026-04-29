@@ -5,31 +5,39 @@
 **Email:** mcaccia@udesa.edu.ar  
 **Fecha:** Abril 2026
 
-> Este documento describe los puntos a abordar en la primera presentación del trabajo final, las ideas para armar cada diapositiva, y el flujo narrativo recomendado. El estado del trabajo al momento de esta presentación llega hasta la extracción de poses y los primeros resultados con una arquitectura CNN+LSTM. La comparación de múltiples arquitecturas queda planteada como trabajo a futuro.
+> Este documento describe los puntos a abordar en la primera presentación del trabajo final,
+> incluyendo el guion narrativo, ideas visuales para cada diapositiva y los números reales
+> obtenidos. La presentación tiene un arco dramático intencionado: un resultado inicial que
+> parece demasiado bueno, la audacia de cuestionarlo, el descubrimiento de un problema real
+> en los datos, y la corrección que abre la puerta a la siguiente etapa del trabajo.
 
 ---
 
 ## Narrativa General
 
-El hilo conductor de la presentación es el siguiente:
+El hilo conductor no es lineal — no es "hicimos X y funcionó". Es una historia de investigación honesta:
 
-> "Queremos que una computadora pueda ver un video corto de alguien haciendo ejercicio y decir automáticamente qué ejercicio es. Para lograrlo, decidimos no trabajar con los píxeles crudos del video, sino con el movimiento del cuerpo. Vamos a contarles cómo construimos el dataset, cómo detectamos las personas y extrajimos sus posturas, qué primera arquitectura implementamos y qué resultados obtuvimos. Al final, les mostramos el pipeline de extracción de posturas que dejamos listo para seguir explorando distintas redes."
+> "Queríamos que una computadora reconozca ejercicios de gimnasio desde video. Empezamos con
+> lo más directo: tomar frames del video y entrenar una red sobre esos píxeles. El resultado
+> inicial fue sorprendente — demasiado bueno. Eso nos hizo sospechar. Investigamos, encontramos
+> un problema real en cómo estaban armados los datos, lo corregimos, y el resultado verdadero
+> nos dio la motivación exacta para el siguiente paso: dejar de mirar píxeles y empezar a
+> mirar movimiento."
 
-El cierre de la presentación NO debe ser "listo, 87% de accuracy". Debe ser: **"implementamos la extracción de posturas y una primera arquitectura que nos da una línea base sólida; el próximo paso es usar esas posturas con distintas redes para ver cuál performa mejor"**.
+Este arco — **sorpresa → sospecha → descubrimiento → corrección → motivación** — es lo que
+hace a la presentación memorable y honesta.
 
 ---
 
 ## DIAPOSITIVA 1 — Portada
 
 **Título:** Clasificación de Ejercicios de Gimnasio desde Video  
-**Subtítulo:** Detección de personas, extracción de posturas y primera arquitectura CNN+LSTM  
-**Curso:** MIA304 Visión y Percepción Computarizada — Maestría en Inteligencia Artificial, UdeSA  
-**Autor / Fecha**
+**Subtítulo:** De los píxeles crudos a la extracción de poses — una historia de datos  
+**Curso:** MIA304 Visión y Percepción Computarizada — Maestría en IA, UdeSA
 
 ### Ideas visuales:
-- Composición con tres elementos yuxtapuestos: frame de video crudo → esqueleto superpuesto → predicción "squat"
-- O bien: collage de varios ejercicios con su esqueleto encima (squat, deadlift, push-up)
-- Estilo limpio, oscuro, que sugiera tecnología aplicada
+- Tres momentos yuxtapuestos: frame de video crudo → esqueleto de puntos → etiqueta "squat"
+- O bien: un número grande "93%" tachado y reemplazado por "55%" con una lupa encima
 
 ---
 
@@ -37,280 +45,374 @@ El cierre de la presentación NO debe ser "listo, 87% de accuracy". Debe ser: **
 
 ### Qué contar:
 
-> "El problema que queremos resolver es: dado un clip de video de alguien haciendo ejercicio en un gimnasio, que el sistema diga automáticamente qué ejercicio es."
+> "El problema es simple de enunciar: dado un clip de video de alguien haciendo ejercicio,
+> que el sistema diga automáticamente qué ejercicio es. 18 clases: squat, deadlift, bench
+> press, pull-up, plank, y trece más."
+
+> "Para una computadora, un video es solo una secuencia de grillas de píxeles. No 've' un
+> squat — ve millones de números que cambian con el tiempo. La pregunta es qué representación
+> del movimiento le conviene usar. Nosotros empezamos con la más obvia: los píxeles."
 
 **¿Por qué es difícil?**
 
-> "Para una computadora, un video es solo una secuencia de grillas de píxeles. No 've' un squat: ve millones de números que cambian con el tiempo. La pregunta es qué representación del movimiento le conviene usar."
-
-**¿Por qué no usar CNN directamente sobre los frames?**
-
-> "Podríamos hacer una red convolucional sobre el video crudo. El problema: el modelo aprende el fondo, la ropa, la iluminación. Si cambia el gimnasio, se confunde. Si una persona usa remera blanca en lugar de negra, falla. Necesita órdenes de magnitud más datos y cómputo."
-
-> "Nuestra propuesta es más elegante: **no miramos los píxeles, miramos el movimiento del cuerpo**."
+> "Parecería que con suficientes datos y una red convolucional, el problema está resuelto.
+> Vamos a ver que no es tan simple — y que los primeros resultados engañan."
 
 ### Ideas visuales:
-- Dos columnas: izquierda = frame de video crudo con toda la 'basura' visual (fondo, ropa, sombras). Derecha = solo el esqueleto de puntos.
-- Pregunta retórica en el slide: "¿Cuál es más informativo para reconocer el ejercicio?"
+- Grilla de ejercicios con sus nombres: collage de frames de video (squat, deadlift, push-up, plank)
+- Pregunta retórica en el slide: "¿Le alcanza ver los píxeles para entender el movimiento?"
 
 ---
 
-## DIAPOSITIVA 3 — La Idea del Proyecto: Enfoque Basado en Esqueleto
+## DIAPOSITIVA 3 — El Dataset
 
 ### Qué contar:
 
-> "La idea fundamental es la misma que usa un kinesiólogo cuando evalúa a un paciente: no necesita ver la ropa ni el gimnasio. Solo necesita ver cómo se mueve el cuerpo."
-
-**El muñeco articulado:**
-
-> "Imaginen un muñeco de palos con 33 puntos de articulación: nariz, hombros, codos, muñecas, caderas, rodillas, tobillos. Si grabo cómo se mueve ese muñeco durante 1.5 segundos, tengo toda la información para reconocer un squat o un deadlift. La ropa, el fondo, la iluminación: nada de eso importa."
-
-**El pipeline que construimos:**
-
-```
-Video MP4  →  Detectar persona  →  Extraer 33 puntos  →  Red neuronal  →  Clase
-```
-
-> "Esta presentación cubre las primeras tres etapas: detectar a la persona, extraer sus puntos articulares a lo largo del tiempo, y entrenar una primera red que clasifique esas secuencias."
-
-### Ideas visuales:
-- Flecha o pipeline horizontal con íconos: cámara → figura humana con puntos → grafo/red → etiqueta
-- Animación de 4 frames: frame original → bounding box de persona → landmarks superpuestos → solo el esqueleto
-
----
-
-## DIAPOSITIVA 4 — El Dataset
-
-### Qué contar:
-
-**El dataset:**
-
-> "Usamos el Gym Exercises Video Dataset de Kaggle. Contiene **3.088 videos** cortos de 18 tipos de ejercicios: squat, deadlift, bench press, pull-up, plank, y 13 más. Cada video dura ~1.5 segundos a 25 fps — exactamente una repetición del ejercicio."
+> "Usamos el Gym Exercises Video Dataset de Kaggle: **3.088 videos** cortos de 18 ejercicios.
+> Cada clip dura ~1.5 segundos a 25 fps — exactamente una repetición del ejercicio."
 
 **El desbalance:**
 
-> "Al explorar el dataset encontramos un problema: no todas las clases tienen la misma cantidad de videos. El plank tiene 263 videos, el deadlift solo 123 — más del doble."
+> "Al explorar el dataset, el plank tiene 263 videos y el deadlift solo 123 — más del doble.
+> Si entrenamos así, el modelo aprende que apostar por las clases frecuentes funciona, no que
+> distingue ejercicios."
 
-> "Si entrenamos con este desbalance, el modelo aprende que 'apostar por las clases con más ejemplos' funciona bien. No aprende a distinguir — aprende a adivinar las clases frecuentes."
+> "Aplicamos undersample: recortamos todas las clases a 123 videos. Perdemos datos, pero
+> ganamos un modelo que aprende equitativamente las 18 clases."
 
-**La solución:**
+**Los splits — y el problema que vamos a descubrir después:**
 
-> "Aplicamos **undersample**: recortamos todas las clases al mínimo de 123 videos. Perdemos 874 videos, pero ganamos un modelo que aprende equitativamente las 18 clases."
+> "Dividimos en train (70%), validación (15%) y test (15%). O eso creíamos."
 
-**Los splits:**
+*(Nota: no revelar el problema todavía — dejar la tensión para más adelante)*
 
-> "Dividimos el dataset estratificado en 70% train (1.548 videos), 15% validación (324) y 15% test (342). Los splits se fijan con semilla para reproducibilidad."
-
-### Datos clave del dataset:
+### Datos clave:
 
 | | Valor |
 |---|---|
-| Videos totales | 3.088 |
+| Videos originales | 3.088 |
 | Clases | 18 ejercicios |
-| Duración promedio | ~1.48 s · 25 fps · 1280×720 |
+| Duración | ~1.48 s · 25 fps · 1280×720 |
 | Estrategia de balanceo | Undersample a 123/clase |
 | Videos usados | 2.214 |
-| Train / Val / Test | 1.548 / 324 / 342 |
 
 ### Ideas visuales:
-- Gráfico de barras horizontal: distribución original de los 18 ejercicios (plank arriba, deadlift abajo). Usar imagen `processed_data/analysis/01_distribution_original.png`.
-- Luego mostrar `07_before_after_balance.png`: antes vs. después del undersample.
-- Pie chart del split `08_splits_pie.png`.
+- `processed_data/analysis/07_before_after_balance.png` — antes vs después del undersample
+- `processed_data/analysis/08_splits_pie.png` — distribución train/val/test
 
 ---
 
-## DIAPOSITIVA 5 — Detección de Personas y Extracción de Poses
+## DIAPOSITIVA 4 — Primera Arquitectura: CNN + BiLSTM sobre Frames
 
 ### Qué contar:
 
-**Herramienta:**
-
-> "Para detectar a la persona y extraer sus puntos articulares usamos **MediaPipe PoseLandmarker** de Google, en su versión Tasks API (0.10.33). MediaPipe combina detección de persona y estimación de pose en un único modelo ligero."
-
-**Qué detecta:**
-
-> "MediaPipe detecta **33 landmarks** por frame: nariz, ojos, orejas, hombros, codos, muñecas, caderas, rodillas, tobillos, y puntos de mano y pie. Cada landmark tiene coordenadas (x, y, z) normalizadas respecto al frame."
-
-**Muestreo temporal:**
-
-> "Cada video tiene ~37 frames. Muestreamos **32 frames equidistantes** con linspace para tener una representación uniforme del movimiento, independientemente de pequeñas variaciones de duración."
-
-**Tasa de éxito:**
-
-> "De 2.214 videos, MediaPipe detectó correctamente la pose en **2.126 (96%)**. Los videos que fallan son principalmente aquellos donde la persona está recostada (bench press, incline bench press) — posturas donde la detección full-body es más difícil."
-
-### Ideas visuales:
-- Imagen side-by-side: frame original + esqueleto superpuesto con los 33 puntos y sus conexiones (usar screenshots de `landmark_viz/`).
-- Gráfico de tasa de detección por clase `09_detection_rate.png` — mostrar que bench press e incline bench press tienen mayor tasa de fallo.
-- Diagrama de los 33 landmarks de MediaPipe con sus nombres.
-
----
-
-## DIAPOSITIVA 6 — Las Features: Del Esqueleto al Tensor
-
-### Qué contar:
-
-> "Tener los 33 puntos en coordenadas absolutas no es suficiente. Dos personas haciendo el mismo ejercicio pero de distinta estatura, o filmadas a distintas distancias, tendrán coordenadas completamente diferentes. Necesitamos representaciones **invariantes** a posición y escala."
-
-> "Calculamos tres tipos de features a partir del esqueleto, que juntas describen completamente la pose y el movimiento:"
-
----
-
-**Feature J — Posición relativa al centro del cuerpo**
-
-> "Restamos el punto medio entre las caderas a cada joint. Así, independientemente de dónde esté la persona en el frame, el esqueleto queda centrado en sí mismo."
-
-> "Matemáticamente: J[i] = posición_joint[i] − punto_medio_caderas"
-
----
-
-**Feature B — Vector de hueso (geometría de la pose)**
-
-> "Para cada joint, calculamos el vector que lo conecta con su articulación padre en el árbol del esqueleto. Captura la geometría de la pose: qué ángulo tiene el codo, si la rodilla está flexionada."
-
-> "Si el brazo está estirado, el vector del codo apunta hacia abajo. Si está levantado, apunta hacia arriba."
-
----
-
-**Feature C — Desplazamiento temporal (dinámica del movimiento)**
-
-> "J y B describen la postura, pero no el movimiento. Un squat a mitad de recorrido se ve igual bajando que subiendo."
-
-> "C captura la velocidad relativa: posición del joint en el frame anterior respecto al centro del cuerpo en el siguiente. Codifica *hacia dónde y qué tan rápido* se mueve cada punto."
-
----
-
-**El tensor resultante:**
-
-> "Por cada video obtenemos un tensor de shape **(9, 32, 33)**: 9 canales (3 para J, 3 para B, 3 para C), 32 frames temporales, 33 joints. Es como una 'fotografía 3D del movimiento' en formato numérico."
-
-> "J + B + C son como tres idiomas distintos que describen el mismo gesto: posición, forma, velocidad. La red aprende a leerlos simultáneamente."
-
-### Ideas visuales:
-- Diagrama de tres columnas, una por feature, con fórmula y analogía corta.
-- Visualización del tensor (9,32,33) como un cubo con etiquetas en cada dimensión.
-- Mostrar `10_feature_distributions.png`: distribución de cada canal para ver las escalas distintas — motivar la normalización z-score más adelante.
-
----
-
-## DIAPOSITIVA 7 — Primera Arquitectura: CNN + LSTM
-
-### Qué contar:
-
-> "Con el tensor de poses extraído, necesitamos una red que aprenda a clasificar esas secuencias. Para esta primera arquitectura elegimos un enfoque clásico para secuencias: **LSTM**."
-
-**¿Por qué LSTM?**
-
-> "Los ejercicios son secuencias temporales. Un squat tiene fases: bajada, punto más bajo, subida. El LSTM está diseñado para capturar dependencias a lo largo del tiempo: puede 'recordar' cómo empezó el movimiento mientras procesa el final."
-
-**Arquitectura:**
-
-> "Primero proyectamos los features de cada frame con una capa lineal (que actúa como un CNN 1D en el tiempo). Luego el LSTM bidireccional procesa la secuencia completa en ambas direcciones — pasado hacia adelante y futuro hacia atrás — para tener contexto completo."
-
-```
-Entrada (9, 32, 33)
-      ↓
-Flatten por frame → (32, 297)     ← 9 canales × 33 joints
-      ↓
-Embedding lineal → (32, 256)
-      ↓
-BiLSTM bidireccional (2 capas)
-      ↓
-Estado final → (512)
-      ↓
-Dropout(0.5) → FC → 18 clases
-```
-
-**Parámetros:** ~868.000 (~0.87M)
-
-### Ideas visuales:
-- Diagrama de la arquitectura con las capas en secuencia vertical.
-- Analogía del LSTM: "como un lector que lee el ejercicio de izquierda a derecha Y de derecha a izquierda para entenderlo mejor".
-- Comparar tamaño del modelo (868K params) con alternativas más grandes.
-
----
-
-## DIAPOSITIVA 8 — Entrenamiento
-
-### Qué contar:
-
-> "El entrenamiento usa Adam como optimizador, con learning rate 1e-3, durante 100 épocas. Aplicamos augmentation básico: flip temporal (invertir el orden de los frames con probabilidad 50%) y ruido gaussiano (σ=0.01) para regularizar."
-
-> "Un detalle crítico: las 9 features tienen escalas muy distintas. Sin normalización, los gradientes de las features de mayor magnitud dominan el entrenamiento. Normalizamos cada canal con z-score calculado sobre el conjunto de train."
-
-**Configuración:**
-
-| Hiperparámetro | Valor |
-|---|---|
-| Optimizador | Adam (lr=1e-3) |
-| Épocas | 100 |
-| Batch size | 32 |
-| Normalización | Z-score por canal (calculada sobre train) |
-| Augmentation | Flip temporal (50%) + ruido σ=0.01 |
-| Dropout | 0.5 |
-
-### Ideas visuales:
-- Curvas de entrenamiento (loss y accuracy por época) del BiLSTM.
-- Highlight de la época de mejor val accuracy.
-
----
-
-## DIAPOSITIVA 9 — Resultados de la Primera Arquitectura
-
-### Qué contar:
-
-> "Los resultados del BiLSTM sobre el test set son:"
-
-| Métrica | Valor |
-|---|---|
-| **Accuracy** | **89.64%** |
-| Precision (weighted) | 90.03% |
-| Recall (weighted) | 89.64% |
-| F1-Score (weighted) | 89.61% |
-| Mejor val accuracy | 92.21% (época 90) |
-
-> "El modelo clasifica correctamente casi **9 de cada 10 videos** con solo una arquitectura LSTM estándar sobre las features de esqueleto."
-
-**Clases fáciles y difíciles:**
-
-> "Las clases más fáciles son leg extension, leg raises, lateral raise — movimientos muy distintos entre sí. Las más difíciles son incline bench press y deadlift vs. romanian deadlift — ejercicios con patrones de esqueleto muy similares."
-
-> "Importante: **los errores son biomecánicamente interpretables**. El modelo no confunde un squat con un curl — confunde ejercicios que genuinamente se parecen en el espacio del esqueleto."
-
-### Ideas visuales:
-- Mostrar la confusion matrix del BiLSTM.
-- Destacar la diagonal fuerte (buena separabilidad general).
-- Resaltar los bloques de confusión entre clases parecidas: deadlift ↔ romanian deadlift, bench press ↔ incline bench press.
-
----
-
-## DIAPOSITIVA 10 — Lo que Aprendimos hasta Acá
-
-### Qué contar:
-
-> "Antes de hablar del plan a futuro, queremos resaltar tres aprendizajes concretos de esta primera etapa:"
-
-**1. La representación importa más que el modelo**
-
-> "El mayor impacto en los resultados no vino de la arquitectura sino de las features. J + B + C codifican el movimiento de forma complementaria: quien solo usó posición absoluta (sin B ni C) tuvo peores resultados. La ingeniería de features sigue siendo fundamental."
-
-**2. La normalización es imprescindible**
-
-> "Sin normalización z-score por canal, el entrenamiento no converge correctamente. Las 9 features tienen escalas muy distintas — sin normalizar, los gradientes se dominan entre sí. Este tipo de detalle de implementación marca la diferencia entre 50% y 90% de accuracy."
-
-**3. Las limitaciones del sensor afectan las clases**
-
-> "MediaPipe falla en detectar poses cuando la persona está recostada. Bench press e incline bench press tienen 12% y 13% de fallo respectivamente. Esto impacta directamente en el rendimiento del modelo en esas clases. La calidad del dato de entrada es el cuello de botella real."
-
----
-
-## DIAPOSITIVA 11 — El Pipeline de Extracción de Poses: Listo para Escalar
-
-### Qué contar:
-
-> "Un resultado importante de esta primera etapa es que dejamos construido un **pipeline completo y reproducible de extracción de poses**. Esto es el insumo que va a alimentar cualquier red que queramos probar de acá en adelante."
+> "La primera arquitectura es la más directa: tomar frames del video y clasificarlos con
+> una red convolucional seguida de un LSTM para capturar la secuencia temporal."
 
 **El pipeline:**
+
+> "Muestreamos 8 frames equidistantes de cada video. Aplicamos una sustracción de fondo
+> básica: calculamos el frame promedio del clip (que representa el fondo estático — suelo,
+> banco, paredes) y lo restamos a cada frame. Lo que queda es la silueta de la persona
+> en movimiento."
+
+> "Esos frames procesados (64×64 píxeles) pasan por una CNN de 4 bloques convolucionales
+> entrenada desde cero — sin pesos preentrenados. Por cada frame obtenemos un vector de 256
+> features. La secuencia de 8 vectores entra a un BiLSTM bidireccional que captura la
+> dinámica temporal del movimiento."
+
+```
+Video (~37 frames)
+      ↓
+Muestrear 8 frames equidistantes
+      ↓
+Restar frame promedio → silueta del movimiento
+      ↓
+Resize 64×64 · normalizar
+      ↓
+CNN (4 bloques, desde cero) → 256 features / frame
+      ↓
+Secuencia (8, 256) → BiLSTM bidireccional
+      ↓
+FC → 18 clases
+```
+
+**Parámetros:** 885.426 — todos entrenados desde cero con ~1.566 videos de train.
+
+### Ideas visuales:
+- Diagrama del pipeline en vertical con flechas
+- Ejemplo visual: frame original → frame con sustracción de fondo → esqueleto 64×64 borroso
+- Comparación de tamaño del modelo: 885K params
+
+---
+
+## DIAPOSITIVA 5 — El Resultado Inicial: 93%
+
+### Qué contar:
+
+> "Entrenamos 60 épocas con Adam y cosine annealing. El resultado en test fue..."
+
+**[Pausa dramática. Mostrar el número en grande.]*
+
+> "**93.57% de accuracy**."
+
+> "Francamente, nos sorprendió. Es mejor que muchos modelos de la literatura en datasets
+> similares. Mejor que lo que íbamos a comparar después."
+
+> "En ciencia de datos, cuando un resultado es demasiado bueno, hay dos posibilidades:
+> o tenés algo brillante, o algo está mal. Decidimos investigar."
+
+### Ideas visuales:
+- Slide minimalista: solo el número **93.57%** en grande, centrado
+- Debajo, en letra pequeña: "¿Demasiado bueno?"
+- O bien: el número con un signo de pregunta grande al lado
+
+---
+
+## DIAPOSITIVA 6 — La Sospecha: Algo No Cierra
+
+### Qué contar:
+
+> "¿Qué podría explicar un 93% con una CNN tan simple, entrenada desde cero, con solo
+> 1.566 videos?"
+
+> "Miramos los nombres de los archivos en el dataset:"
+
+```
+barbell biceps curl_52.mp4_1.mp4   → train
+barbell biceps curl_52.mp4_2.mp4   → val
+barbell biceps curl_52.mp4_3.mp4   → test
+```
+
+> "Los clips `_1`, `_2`, `_3` vienen todos del mismo video fuente. Mismo gimnasio, misma
+> persona, misma cámara, mismo ángulo. Solo difieren en qué segundo del ejercicio muestran."
+
+> "El split original fue por clip, no por video fuente. Así que la red veía en train la
+> misma persona haciendo el mismo ejercicio en el mismo fondo que luego aparecía en test."
+
+### La cuantificación:
+
+> "Analizamos cuántos videos del test set tenían su video fuente en el train set:"
+
+**91.5% del test set estaba contaminado por el train set.**
+
+> "No era un split train/test. Era un split de clips del mismo video."
+
+### Ideas visuales:
+- Diagrama mostrando el video fuente con sus clips derivados, algunos en train y otros en test
+- Número grande: **91.5%** de contaminación
+- Analogía: "como estudiar para un examen con el mismo libro del examen, pero páginas distintas"
+
+---
+
+## DIAPOSITIVA 7 — El Problema: Data Leakage
+
+### Qué contar:
+
+> "Este fenómeno se llama **data leakage**: información del futuro (test) se filtra al
+> pasado (entrenamiento). El modelo aprende el contexto visual de cada video fuente y
+> lo 'recuerda' cuando ve otro clip del mismo video."
+
+**¿Por qué le afecta especialmente a la CNN?**
+
+> "La CNN trabaja con píxeles. Puede aprender: *'este piso de madera + esa iluminación
+> + ese banco = deadlift'*. No entiende el movimiento — memoriza el escenario."
+
+> "Un modelo basado en poses solo ve coordenadas del esqueleto. El fondo, la ropa, la
+> cámara ya no están — MediaPipe los abstrae. El leakage le sirve mucho menos."
+
+**¿Por qué no se vio antes?**
+
+> "El accuracy del 93% fue la primera señal. Sin ese número llamativo, quizás nunca
+> hubiéramos revisado la estructura del dataset."
+
+### Ideas visuales:
+- Diagrama: a la izquierda la CNN viendo píxeles con el fondo "memorizado" en rojo. A la derecha un esqueleto donde el fondo desapareció.
+- Tabla mostrando qué "aprende" cada modelo del leakage
+
+---
+
+## DIAPOSITIVA 8 — La Corrección: Splits por Video Fuente
+
+### Qué contar:
+
+> "La solución es conceptualmente simple: en lugar de splitear clips al azar, primero
+> agrupamos todos los clips de un mismo video fuente, y luego asignamos todo el grupo
+> al mismo split."
+
+> "Todos los clips de `barbell biceps curl_52.mp4` van juntos a train, o juntos a test.
+> Nunca mezclados."
+
+**El nuevo split:**
+
+| Split | Clips | Fuentes únicas | Contaminación |
+|---|---:|---:|:---:|
+| Train | 1.566 | 356 | — |
+| Val | 336 | 76 | 0% |
+| Test | 312 | 76 | **0%** |
+
+> "Cero solapamiento. Ahora el modelo en test ve gimnasios, personas y cámaras que nunca
+> aparecieron en entrenamiento."
+
+### Ideas visuales:
+- Diagrama del nuevo agrupamiento: video fuente → todos sus clips → mismo split
+- Comparación antes/después: tabla con 91.5% → 0% de contaminación
+
+---
+
+## DIAPOSITIVA 9 — El Resultado Honesto: 55%
+
+### Qué contar:
+
+> "Con los splits limpios, reentrenamos exactamente el mismo modelo con los mismos
+> hiperparámetros. El resultado:"
+
+**[Mostrar el nuevo número.]*
+
+> "**55.45% de accuracy**."
+
+> "38 puntos menos. Esos 38 puntos eran pura memorización de apariencia visual."
+
+**¿Qué significa el 55%?**
+
+> "Con 18 clases, el azar da 5.5%. El 55% muestra que la red aprende algo real sobre
+> el movimiento — los ejercicios tienen aspectos visuales genuinamente distintos. Pero
+> también muestra que sin ver el mismo gimnasio antes, la CNN pierde casi la mitad de
+> su performance."
+
+> "El modelo es bueno en el gimnasio que conoce. Frente a un gimnasio nuevo: regular."
+
+### Ideas visuales:
+- Slide minimalista: **93.57%** tachado, **55.45%** en verde debajo
+- Subtítulo: "38 puntos de apariencia memorizada"
+- Curvas de entrenamiento: val_acc inestable en las primeras épocas, convergencia lenta
+
+---
+
+## DIAPOSITIVA 10 — Lo Que Aprendimos
+
+### Qué contar:
+
+> "Esta experiencia dejó tres lecciones concretas que guían el resto del trabajo:"
+
+**1. Un resultado demasiado bueno es una señal de alarma, no de victoria**
+
+> "93% con una CNN simple y pocos datos no era brillantez — era una falla en la
+> evaluación. Cuestionar los propios resultados es parte del método."
+
+**2. El leakage penaliza más a los modelos que trabajan con apariencia**
+
+> "Una red que ve píxeles puede memorizar escenarios. Una red que ve esqueletos no puede —
+> el esqueleto es invariante al fondo, la ropa y la cámara. Eso es exactamente lo que
+> queremos explotar."
+
+**3. El 55% limpio motiva el siguiente paso mejor que el 93% falso**
+
+> "Con 55% de punto de partida, tenemos una pregunta concreta: ¿puede una representación
+> más abstracta del movimiento — el esqueleto — superar ese piso sin ver los mismos
+> gimnasios antes? La respuesta es lo que viene a continuación."
+
+### Ideas visuales:
+- Tres iconos con las tres lecciones
+- Un gráfico comparando CNN (55%, frágil) vs modelo de poses (hipotético, robusto)
+
+---
+
+## DIAPOSITIVA 11 — La Limitación Central: Apariencia vs. Movimiento
+
+### Qué contar:
+
+> "El problema de fondo de la CNN sobre frames crudos es estructural, no un error
+> de implementación:"
+
+> "**Los píxeles codifican apariencia. El ejercicio es movimiento.**"
+
+> "Dos personas haciendo el mismo squat en distintos gimnasios con distinta ropa
+> producen píxeles completamente diferentes. Pero su esqueleto — la forma en que
+> se doblan sus rodillas, la posición de sus caderas — es prácticamente idéntico."
+
+> "Para reconocer un ejercicio, lo que importa es cómo se mueve el cuerpo, no cómo
+> se ve el escenario. Necesitamos una representación que capture eso."
+
+### Ideas visuales:
+- Dos columnas: misma persona en distintos gimnasios → píxeles muy distintos, esqueleto idéntico
+- O bien: dos personas distintas haciendo el mismo squat → esqueletos muy parecidos, píxeles distintos
+
+---
+
+## DIAPOSITIVA 12 — La Solución: Extracción de Poses con MediaPipe
+
+### Qué contar:
+
+> "La respuesta al problema de la CNN es cambiar la representación del movimiento."
+
+> "Usamos **MediaPipe PoseLandmarker** de Google: detecta 33 puntos clave del cuerpo
+> en cada frame — nariz, hombros, codos, muñecas, caderas, rodillas, tobillos. El
+> resultado es un esqueleto en coordenadas (x, y, z) normalizadas, completamente
+> independiente del fondo y la apariencia."
+
+**Lo que gana el modelo:**
+
+- Invarianza a fondo, ropa, iluminación y cámara
+- Representación estructurada del cuerpo (sabe qué es un codo y qué es un tobillo)
+- Datos 27× más compactos: 33 puntos × 3 coords vs 64×64×3 píxeles por frame
+
+**La tasa de éxito:**
+
+> "De 2.214 videos, MediaPipe detectó correctamente la pose en **2.126 (96%)**. Las
+> fallas ocurren en ejercicios donde el cuerpo está recostado (bench press, incline
+> bench press) — posturas donde la detección full-body es más difícil."
+
+### Ideas visuales:
+- Imagen side-by-side: frame original + esqueleto superpuesto de 33 puntos
+- `processed_data/analysis/09_detection_rate.png` — tasa de detección por clase
+- Diagrama de los 33 landmarks de MediaPipe con sus nombres
+
+---
+
+## DIAPOSITIVA 13 — Las Features del Esqueleto: J, B, C
+
+### Qué contar:
+
+> "Tener los 33 puntos en coordenadas no es suficiente. Dos personas de distinta
+> estatura filmadas a distinta distancia tendrán coordenadas absolutas distintas
+> aunque hagan el mismo ejercicio. Necesitamos representaciones invariantes."
+
+> "Calculamos tres tipos de features a partir del esqueleto:"
+
+---
+
+**J — Posición relativa al centro del cuerpo**
+> "Restamos el punto medio entre las caderas a cada joint. Independientemente de
+> dónde esté la persona en el frame, el esqueleto queda centrado en sí mismo."
+
+**B — Vector de hueso (geometría de la pose)**
+> "Para cada joint, el vector que lo conecta con su articulación padre. Captura
+> la geometría: si el codo está flexionado o extendido, si la rodilla dobla."
+
+**C — Desplazamiento temporal (dinámica del movimiento)**
+> "Captura la velocidad relativa: cómo se desplaza cada punto entre frames.
+> Codifica hacia dónde y qué tan rápido se mueve cada articulación."
+
+---
+
+> "Por cada video: tensor **(9, 32, 33)** — 9 canales (3 para J, 3 para B, 3 para C),
+> 32 frames, 33 joints. J + B + C son tres idiomas distintos para el mismo movimiento:
+> posición, forma, velocidad."
+
+### Ideas visuales:
+- Diagrama de tres columnas, una por feature, con fórmula y analogía corta
+- Visualización del tensor como cubo etiquetado en cada dimensión
+
+---
+
+## DIAPOSITIVA 14 — Pipeline Completo de Extracción de Poses
+
+### Qué contar:
+
+> "Un resultado clave de esta primera etapa es que dejamos construido un pipeline
+> completo y reproducible de extracción de poses. Esto es el insumo que alimentará
+> cualquier red que queramos probar a continuación."
 
 ```
 Videos MP4  →  MediaPipe (33 landmarks)  →  Features J/B/C  →  Tensor (9,32,33)
@@ -318,155 +420,207 @@ Videos MP4  →  MediaPipe (33 landmarks)  →  Features J/B/C  →  Tensor (9,3
   videos          detección                                        ~77 MB total
 ```
 
-> "El pipeline está implementado en `02_extract_pose.py` y es completamente reproducible. Una vez que tenemos el tensor (9,32,33) por video, podemos conectar cualquier arquitectura neuronal en la salida."
-
-> "Esto es exactamente lo que vamos a hacer a continuación."
+> "Una vez que tenemos el tensor (9,32,33) por video, podemos conectar cualquier
+> arquitectura neuronal en la salida. El pipeline está implementado en
+> `02_extract_pose.py` y es completamente reproducible."
 
 ### Ideas visuales:
-- Diagrama de cajas del pipeline de extracción.
-- Mostrar que el tensor (9,32,33) es el "conector" entre la extracción y cualquier red.
-- Imagen del esqueleto promedio del dataset `11_mean_skeleton.png` y el heatmap de varianza temporal `12_temporal_variance.png` — para mostrar qué captura el pipeline.
+- `processed_data/analysis/11_mean_skeleton.png` — esqueleto promedio del dataset
+- `processed_data/analysis/12_temporal_variance.png` — heatmap de varianza temporal
+- Diagrama de cajas del pipeline de extracción con el tensor como "conector" de salida
 
 ---
 
-## DIAPOSITIVA 12 — Plan a Futuro: Explorando Distintas Arquitecturas
+## DIAPOSITIVA 15 — Plan a Futuro: Redes sobre el Esqueleto
 
 ### Qué contar:
 
-> "Con el pipeline de extracción listo y una primera línea base establecida (~90% con BiLSTM), el siguiente paso natural es preguntarnos: **¿qué arquitectura saca mejor partido de las features de esqueleto?**"
+> "Con el pipeline de extracción listo y el punto de partida honesto establecido
+> (55% con apariencia cruda), la pregunta que guía el resto del trabajo es:"
 
-> "Tenemos tres candidatas con enfoques muy distintos al problema:"
+> "**¿Qué arquitectura saca mejor partido del esqueleto?**"
 
----
-
-**Alternativa 1 — MLP (sin estructura)**
-
-> "Una red fully connected que no asume ninguna estructura en los datos. Trata cada feature como independiente. Es la cota inferior teórica: si el MLP clasifica bien, quiere decir que la información está en los features mismos, no en cómo los conectamos."
+> "Tenemos tres candidatas con enfoques muy distintos:"
 
 ---
 
-**Alternativa 2 — LSTM / BiLSTM (estructura temporal)**
+**MLP — sin estructura asumida**
+> "Un perceptrón multicapa que no asume nada sobre la estructura de los datos.
+> Trata cada feature de forma independiente. Es la cota inferior teórica del
+> enfoque de poses."
 
-> "Nuestra primera arquitectura. Modela las dependencias temporales entre frames pero no las relaciones espaciales entre joints. Sabe que el codo viene 'después' de cierta posición de hombro, pero no sabe que el codo está *conectado* al hombro."
+**BiLSTM — estructura temporal**
+> "Modela las dependencias temporales entre frames. Sabe que el codo viene
+> 'después' de cierta posición de hombro, pero no sabe que el codo está
+> *conectado* al hombro."
+
+**TFC-GCN — estructura de grafo espacio-temporal**
+> "Modela los joints como nodos de un grafo con conexiones anatómicas reales.
+> Sabe que el codo está conectado al hombro, que las rodillas están conectadas
+> a las caderas. Agrega además atención espacio-temporal por clase."
 
 ---
 
-**Alternativa 3 — TFC-GCN (estructura de grafo espacio-temporal)**
-
-> "La arquitectura del paper de Wang & Deng (Sensors, 2023). Modela los joints como nodos de un grafo con conexiones anatómicas (el codo está conectado al hombro, no al tobillo). Agrega además un módulo de atención espacio-temporal para enfocarse en los joints más informativos por clase."
-
----
-
-**La pregunta:**
-
-> "¿El grafo anatómico aporta algo real frente a la simple secuencia temporal? ¿O con T=32 frames y ~1.5K muestras de train, el LSTM ya captura todo lo necesario? Eso es exactamente lo que vamos a medir."
+> "¿El grafo anatómico aporta algo real frente a la secuencia temporal? ¿O con
+> pocos datos el BiLSTM es suficiente? Eso es exactamente lo que medimos a continuación."
 
 ### Ideas visuales:
-- Tabla comparativa de las tres arquitecturas: qué estructura asume, parámetros esperados.
-- Diagrama conceptual de cada enfoque: MLP (puntos independientes), LSTM (flecha temporal), GCN (grafo con conexiones entre joints).
-- Pregunta destacada en el slide: "¿Importa modelar el grafo del esqueleto?"
+- Tabla comparativa de las tres arquitecturas: estructura asumida, parámetros esperados
+- Diagrama conceptual: MLP (puntos independientes), LSTM (flecha temporal), GCN (grafo conectado)
+- Pregunta destacada: "¿Importa modelar el grafo del esqueleto?"
 
 ---
 
-## DIAPOSITIVA 13 — Conclusión
+## DIAPOSITIVA 16 — Conclusión
 
 ### Qué contar:
 
-> "Resumiendo lo que logramos en esta primera etapa:"
+> "Resumiendo lo que logramos — y aprendimos — en esta primera etapa:"
 
-**1. Construimos el dataset**
-> "2.214 videos balanceados, 18 clases, splits reproducibles."
+**✓ Construimos el dataset limpio**
+> "2.214 videos balanceados, 18 clases, splits sin leakage por video fuente."
 
-**2. Implementamos la extracción de poses**
-> "Pipeline MediaPipe que procesa cada video y genera el tensor (9,32,33) con features J, B y C. 96% de tasa de éxito."
+**✓ Implementamos y evaluamos la primera arquitectura**
+> "CNN+BiLSTM sobre frames crudos: 93% con leakage, **55% real**. El resultado
+> honesto expone el límite de trabajar con apariencia."
 
-**3. Establecimos una primera línea base**
-> "BiLSTM sobre features de esqueleto: **89.64% de accuracy** en test con ~870K parámetros."
+**✓ Identificamos y corregimos un problema real en los datos**
+> "91.5% de contaminación en el split original. La corrección costó 38 puntos
+> de accuracy — y ganamos en rigor."
 
-**4. Dejamos el pipeline listo para escalar**
-> "El tensor de poses es el insumo para cualquier arquitectura. El próximo paso es comparar MLP, LSTM y TFC-GCN en las mismas condiciones para entender qué aporta cada tipo de estructura."
+**✓ Construimos el pipeline de extracción de poses**
+> "MediaPipe PoseLandmarker, 96% de éxito, tensor (9,32,33) por video. Listo
+> para alimentar cualquier arquitectura."
+
+**→ El próximo paso**
+> "Comparar MLP, BiLSTM y TFC-GCN sobre el mismo pipeline de poses, con los
+> mismos splits limpios, para entender qué tipo de estructura le sirve mejor
+> al problema."
 
 ### Ideas visuales:
-- Lista de checkmarks con los cuatro logros.
-- Imagen final: el pipeline completo con la incógnita del "próximo paso" resaltada.
+- Lista de checkmarks con los cuatro logros
+- Imagen final del pipeline completo con la incógnita del "próximo paso" resaltada
+- Timeline: CNN cruda (55%) → ? (poses + distintas redes)
 
 ---
 
 ## Notas para Armar la Presentación
 
-### Estructura de slides sugerida
+### Estructura de slides y tiempos
 
 | # | Slide | Tiempo estimado |
-|---|---|---|
+|---|---|:---:|
 | 1 | Portada | 30 seg |
-| 2 | Motivación y el problema | 2 min |
-| 3 | La idea del proyecto (enfoque de esqueleto) | 2 min |
-| 4 | El dataset | 3 min |
-| 5 | Detección de personas y extracción de poses | 3 min |
-| 6 | Las features J, B, C | 3 min |
-| 7 | Primera arquitectura: CNN + LSTM | 2 min |
-| 8 | Entrenamiento | 1.5 min |
-| 9 | Resultados | 2 min |
-| 10 | Lo que aprendimos | 1.5 min |
-| 11 | El pipeline listo para escalar | 1.5 min |
-| 12 | Plan a futuro | 2 min |
-| 13 | Conclusión | 1 min |
+| 2 | Motivación | 2 min |
+| 3 | Dataset | 2.5 min |
+| 4 | Primera arquitectura (CNN+BiLSTM) | 3 min |
+| 5 | Resultado inicial: 93% | 1 min |
+| 6 | La sospecha | 2 min |
+| 7 | Data leakage | 2 min |
+| 8 | La corrección | 1.5 min |
+| 9 | Resultado honesto: 55% | 1.5 min |
+| 10 | Lo que aprendimos | 2 min |
+| 11 | Apariencia vs. movimiento | 1.5 min |
+| 12 | MediaPipe y extracción de poses | 2.5 min |
+| 13 | Features J, B, C | 3 min |
+| 14 | Pipeline completo | 1.5 min |
+| 15 | Plan a futuro | 2 min |
+| 16 | Conclusión | 1 min |
 | — | Preguntas | 5 min |
-| **Total** | | **~25 min** |
+| **Total** | | **~34 min** |
 
 ---
 
-### Tono y audiencia
+### El arco dramático — cómo narrar las slides 5 a 9
 
-- Asumir que la audiencia tiene base técnica en ML pero no necesariamente en acción recognition o GCNs.
-- Las analogías del kinesiólogo y el muñeco articulado son accesibles para cualquier audiencia técnica.
-- No usar jerga sin definirla: si aparece "landmark" o "tensor", decir de qué se trata.
-- El tono es de reporte honesto: mostrar tanto lo que funcionó como lo que se aprendió por las malas (normalización, fallo de MediaPipe en poses horizontales).
+Este es el corazón de la presentación. Algunas ideas de cómo contarlo:
+
+- **Slide 5 (93%)**: mostrar el número y hacer pausa. Dejar que la audiencia lo procese. Luego decir: *"Demasiado bueno, ¿no?"*
+- **Slide 6 (sospecha)**: construir el misterio gradualmente. Mostrar los nombres de archivo como pistas. No revelar el problema de golpe.
+- **Slide 7 (data leakage)**: nombrar el problema con su nombre técnico. Explicar qué es, por qué pasó, por qué la CNN lo aprovechó más que los modelos de poses.
+- **Slide 8 (corrección)**: mostrar la solución como algo elegante. El fix es simple conceptualmente aunque impactante en los resultados.
+- **Slide 9 (55%)**: volver al número grande. El contraste con el 93% es el clímax del arco.
+
+El tono en este bloque debe ser el de alguien que encontró algo interesante, no de alguien que cometió un error. El leakage no fue una equivocación grave — fue una oportunidad de aprendizaje que enriqueció el análisis.
+
+---
+
+### Tono general
+
+- Honesto: no esconder el leakage ni minimizarlo. Es la parte más memorable de la presentación.
+- Técnico pero accesible: definir data leakage con una analogía antes de usar el término.
+- Ágil: las slides del arco dramático (5–9) deben ser visuales y minimalistas. El número grande en el centro habla solo.
 
 ---
 
 ### Qué NO mencionar en esta presentación
 
-- TFC-GCN con resultados concretos (eso es trabajo futuro desde el punto de vista de esta presentación).
-- Comparación de múltiples modelos con tabla final.
-- Versiones v2, v3 del TFC-GCN.
-- El archivo `COMPARACION.md`.
+- Resultados del TFC-GCN con métricas concretas (es trabajo futuro)
+- Tabla de comparación de los cinco modelos (MLP, BiLSTM, TFC-GCN v1/v2/v3)
+- El archivo `COMPARACION.md` y sus análisis
+- Versiones v2 y v3 del TFC-GCN
 
 ---
 
-### Visualizaciones disponibles para usar
+### Visualizaciones disponibles
 
-| Visualización | Archivo | Dónde usarla |
-|---|---|---|
-| Distribución original del dataset | `processed_data/analysis/01_distribution_original.png` | Diapositiva 4 |
-| Desbalance por clase | `processed_data/analysis/02_imbalance_ratio.png` | Diapositiva 4 |
-| Antes vs. después del balanceo | `processed_data/analysis/07_before_after_balance.png` | Diapositiva 4 |
-| Split train/val/test | `processed_data/analysis/08_splits_pie.png` | Diapositiva 4 |
-| Tasa de detección por clase | `processed_data/analysis/09_detection_rate.png` | Diapositiva 5 |
-| Distribución de features J, B, C | `processed_data/analysis/10_feature_distributions.png` | Diapositiva 6 |
-| Esqueleto promedio | `processed_data/analysis/11_mean_skeleton.png` | Diapositiva 11 |
-| Varianza temporal por canal/joint | `processed_data/analysis/12_temporal_variance.png` | Diapositiva 11 |
-| Confusion matrix (BiLSTM) | `baselines/results_b/` | Diapositiva 9 |
-| Curvas de entrenamiento (BiLSTM) | `baselines/results_b/` | Diapositiva 8 |
+| Visualización | Archivo | Slide |
+|---|---|:---:|
+| Antes vs. después del balanceo | `processed_data/analysis/07_before_after_balance.png` | 3 |
+| Split train/val/test | `processed_data/analysis/08_splits_pie.png` | 3 |
+| Curvas de entrenamiento CNN+BiLSTM | `baselines/results_0/training_curves.png` | 9 |
+| Confusion matrix CNN+BiLSTM (limpia) | `baselines/results_0/confusion_matrix.png` | 9 |
+| Tasa de detección MediaPipe | `processed_data/analysis/09_detection_rate.png` | 12 |
+| Distribución de features J, B, C | `processed_data/analysis/10_feature_distributions.png` | 13 |
+| Esqueleto promedio | `processed_data/analysis/11_mean_skeleton.png` | 14 |
+| Varianza temporal por canal | `processed_data/analysis/12_temporal_variance.png` | 14 |
 
 ---
 
 ### Preguntas frecuentes anticipadas
 
-**¿Por qué no usar una red convolucional 3D directamente sobre el video?**
-> Las redes 3D son más potentes pero necesitan órdenes de magnitud más datos y cómputo. Son sensibles a ropa, fondo, iluminación. El enfoque de esqueleto es más liviano, interpretable y generalizable.
+**¿Por qué no detectaron el leakage antes?**
+> El 93% fue exactamente la señal. Un resultado inesperadamente bueno con datos
+> limitados y un modelo simple es siempre sospechoso. Sin ese número llamativo,
+> quizás nunca hubiéramos revisado la estructura del dataset.
 
-**¿Por qué MediaPipe y no otra herramienta de detección de poses?**
-> MediaPipe es gratuito, open-source, corre en CPU sin GPU, y tiene una API moderna en Python. Alternativas como OpenPose son más precisas pero mucho más lentas y requieren GPU. Para la escala de este proyecto, MediaPipe es la elección correcta.
+**¿El leakage afecta también a los modelos de poses?**
+> Sí, los splits originales tenían el mismo problema. Para los modelos de poses
+> usamos los splits limpios en el análisis comparativo. El impacto en esos modelos
+> es menor porque el esqueleto abstrae la apariencia visual que el leakage explota.
 
-**¿Qué pasa si el sujeto no está completamente visible?**
-> MediaPipe retorna una confianza por landmark. Cuando la tasa de detección cae por debajo del 50% de los frames, el video se descarta. En los demás casos, se aplica forward-fill en los landmarks faltantes.
+**¿Por qué 55% y no más, si la red aprende algo?**
+> La CNN necesita ver el mismo escenario visual para clasificar bien. Con videos
+> fuente completamente nuevos en test, pierde el contexto que memorizó. El 55%
+> refleja lo que genuinamente aprendió sobre formas y movimientos sin el atajo
+> de la apariencia conocida.
 
-**¿Por qué 32 frames y no más?**
-> Los clips tienen ~37 frames. Con T=32 el ratio de muestreo es ~1:1.16, casi sin repetición. Con T=64 tendríamos que repetir frames (~1.7×), introduciendo información falsa.
+**¿MediaPipe es suficientemente preciso para este problema?**
+> Con 96% de tasa de éxito global sí. Los fallos ocurren en poses horizontales
+> (bench press, incline bench press) donde la detección full-body es más difícil.
+> Esto se refleja en peor F1 para esas clases en los modelos de poses.
 
-**¿El 89.64% del BiLSTM es un techo o hay margen para mejorar?**
-> Hay margen. El modelo no ve relaciones espaciales entre joints (que el codo está conectado al hombro). Arquitecturas que modelan el grafo anatómico pueden capturar ese inductive bias. Eso es exactamente lo que queremos evaluar en la próxima etapa.
+**¿El 55% de la CNN es el piso o hay margen?**
+> Hay margen. Con data augmentation específica para apariencia (cambios de color,
+> blur, random crop) y más datos podría mejorar. Pero el enfoque de poses tiene
+> una ventaja estructural: no necesita aprender a ignorar el fondo porque nunca
+> lo ve.
+
+---
+
+### Números clave de la presentación
+
+| Qué | Número |
+|---|---|
+| Videos en el dataset original | 3.088 |
+| Videos usados (post-undersample) | 2.214 |
+| Clases | 18 |
+| Accuracy CNN+BiLSTM con leakage | **93.57%** |
+| Contaminación del test original | **91.5%** |
+| Accuracy CNN+BiLSTM sin leakage | **55.45%** |
+| Tasa de éxito MediaPipe | **96%** |
+| Joints detectados por frame | 33 |
+| Shape del tensor de poses | (9, 32, 33) |
 
 ---
 
