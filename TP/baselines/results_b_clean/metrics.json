@@ -1,0 +1,11 @@
+{
+  "model": "BiLSTM",
+  "params": 868580,
+  "accuracy": 0.686869,
+  "precision_weighted": 0.760386,
+  "recall_weighted": 0.686869,
+  "f1_weighted": 0.687231,
+  "best_val_acc": 0.79878,
+  "best_epoch": 31,
+  "n_test": 297
+}

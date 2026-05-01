@@ -1,0 +1,16 @@
+{
+  "model": "TFC-GCN v2",
+  "params": 193664,
+  "accuracy": 0.700337,
+  "precision": 0.746525,
+  "recall": 0.700337,
+  "f1": 0.704858,
+  "best_val_acc": 0.743902,
+  "best_epoch": 81,
+  "n_test": 297,
+  "changes_vs_v1": [
+    "Optimizer: Adam(LR=1e-3) en lugar de SGD+Nesterov(LR=0.1)",
+    "LR schedule: CosineAnnealingLR en lugar de WarmupCosine custom",
+    "Augmentaci\u00f3n: + flip horizontal con swap de joints L/R (p=0.5)"
+  ]
+}

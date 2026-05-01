@@ -1,0 +1,31 @@
+TFC-GCN v2 — hiperparámetros ajustados
+Accuracy:  0.7003
+Precision: 0.7465
+Recall:    0.7003
+F1-Score:  0.7049
+Parámetros: 193,664
+
+                     precision    recall  f1-score   support
+
+barbell biceps curl       0.47      0.60      0.53        15
+        bench press       0.35      0.67      0.46         9
+           deadlift       0.40      0.80      0.53        10
+        hammer curl       0.11      0.11      0.11         9
+         hip thrust       0.91      1.00      0.95        20
+incline bench press       0.90      0.66      0.76        29
+      lateral raise       0.89      0.80      0.84        10
+      leg extension       1.00      0.88      0.94        17
+         leg raises       0.80      0.80      0.80        15
+              plank       1.00      0.50      0.67         2
+            pull Up       0.78      0.74      0.76        19
+            push-up       1.00      0.93      0.97        15
+  romanian deadlift       0.00      0.00      0.00         7
+      russian twist       0.67      0.80      0.73        10
+              squat       0.88      0.85      0.86        26
+          t bar row       0.78      0.29      0.42        24
+    tricep Pushdown       0.68      0.86      0.76        29
+        tricep dips       0.79      0.61      0.69        31
+
+           accuracy                           0.70       297
+          macro avg       0.69      0.66      0.65       297
+       weighted avg       0.75      0.70      0.70       297

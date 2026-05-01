@@ -1,0 +1,14 @@
+{
+  "model": "CNN+BiLSTM (Baseline 0)",
+  "params_total": 885426,
+  "params_trainable": 885426,
+  "accuracy": 0.554487,
+  "precision_weighted": 0.585071,
+  "recall_weighted": 0.554487,
+  "f1_weighted": 0.546509,
+  "best_val_acc": 0.645833,
+  "best_epoch": 55,
+  "n_test": 312,
+  "T_frames": 8,
+  "img_size": 64
+}

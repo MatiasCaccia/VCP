@@ -1,0 +1,32 @@
+Baseline 0 — CNN (MobileNetV2) + BiLSTM
+Accuracy:  0.5545
+Precision: 0.5851
+Recall:    0.5545
+F1-Score:  0.5465
+Parámetros totales: 885,426
+Parámetros trainables: 885,426
+
+                     precision    recall  f1-score   support
+
+barbell biceps curl       0.46      0.72      0.57        18
+        bench press       0.58      0.54      0.56        13
+           deadlift       0.80      0.80      0.80        10
+        hammer curl       0.37      0.78      0.50         9
+         hip thrust       0.88      0.71      0.79        21
+incline bench press       0.62      0.48      0.54        33
+      lateral raise       0.37      0.70      0.48        10
+      leg extension       0.50      0.06      0.11        17
+         leg raises       0.37      0.47      0.41        15
+              plank       0.25      0.50      0.33         2
+            pull Up       0.70      0.74      0.72        19
+            push-up       0.62      0.94      0.75        16
+  romanian deadlift       0.00      0.00      0.00         8
+      russian twist       0.86      0.55      0.67        11
+              squat       0.70      0.62      0.65        26
+          t bar row       0.18      0.12      0.15        24
+    tricep Pushdown       0.69      0.76      0.72        29
+        tricep dips       0.75      0.48      0.59        31
+
+           accuracy                           0.55       312
+          macro avg       0.54      0.55      0.52       312
+       weighted avg       0.59      0.55      0.55       312

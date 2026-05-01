@@ -18,7 +18,22 @@
       "Bash(awk '{print $5, $9}')",
       "Bash(kill -0 61574)",
       "Bash(awk '{print $1, $3, $5, $7}')",
-      "Bash(python3 *)"
+      "Bash(python3 *)",
+      "Bash(git checkout *)",
+      "Bash(nvidia-smi)",
+      "Bash(lspci)",
+      "Read(//usr/bin/**)",
+      "Read(//usr/local/bin/**)",
+      "Bash(conda --version)",
+      "Bash(git add *)",
+      "Bash(git commit *)",
+      "Bash(git merge *)",
+      "Bash(pip show *)",
+      "Bash(pip3 show *)",
+      "Bash(pip3.14 show *)",
+      "Bash(python3.14 -c \"import torch; print\\(torch.__version__, torch.cuda.is_available\\(\\)\\)\")",
+      "Read(//usr/**)",
+      "Read(//tmp/**)"
     ]
   }
 }

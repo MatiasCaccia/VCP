@@ -1,0 +1,31 @@
+TFC-GCN v3 — Adam + label smoothing, sin flip horizontal
+Accuracy:  0.6936
+Precision: 0.7483
+Recall:    0.6936
+F1-Score:  0.6959
+Parámetros: 193,664
+
+                     precision    recall  f1-score   support
+
+barbell biceps curl       0.77      0.67      0.71        15
+        bench press       0.24      0.56      0.33         9
+           deadlift       0.39      0.90      0.55        10
+        hammer curl       0.83      0.56      0.67         9
+         hip thrust       0.75      0.60      0.67        20
+incline bench press       0.76      0.66      0.70        29
+      lateral raise       0.56      1.00      0.71        10
+      leg extension       0.94      0.94      0.94        17
+         leg raises       0.87      0.87      0.87        15
+              plank       1.00      0.50      0.67         2
+            pull Up       0.87      0.68      0.76        19
+            push-up       1.00      0.87      0.93        15
+  romanian deadlift       0.00      0.00      0.00         7
+      russian twist       0.90      0.90      0.90        10
+              squat       0.89      0.92      0.91        26
+          t bar row       0.80      0.33      0.47        24
+    tricep Pushdown       0.63      0.90      0.74        29
+        tricep dips       0.72      0.42      0.53        31
+
+           accuracy                           0.69       297
+          macro avg       0.72      0.68      0.67       297
+       weighted avg       0.75      0.69      0.70       297

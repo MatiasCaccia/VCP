@@ -1,0 +1,32 @@
+TFC-GCN — Clasificación de Ejercicios
+============================================================
+
+Accuracy:  0.1886
+Precision: 0.1152
+Recall:    0.1886
+F1-Score:  0.1266
+
+                     precision    recall  f1-score   support
+
+barbell biceps curl       0.07      0.07      0.07        15
+        bench press       0.08      0.33      0.13         9
+           deadlift       0.05      0.20      0.08        10
+        hammer curl       0.14      0.22      0.17         9
+         hip thrust       0.19      0.20      0.20        20
+incline bench press       0.00      0.00      0.00        29
+      lateral raise       0.34      1.00      0.51        10
+      leg extension       0.00      0.00      0.00        17
+         leg raises       0.20      0.93      0.33        15
+              plank       0.33      0.50      0.40         2
+            pull Up       0.00      0.00      0.00        19
+            push-up       0.43      0.67      0.53        15
+  romanian deadlift       0.00      0.00      0.00         7
+      russian twist       0.04      0.10      0.06        10
+              squat       0.00      0.00      0.00        26
+          t bar row       0.00      0.00      0.00        24
+    tricep Pushdown       0.44      0.28      0.34        29
+        tricep dips       0.00      0.00      0.00        31
+
+           accuracy                           0.19       297
+          macro avg       0.13      0.25      0.16       297
+       weighted avg       0.12      0.19      0.13       297

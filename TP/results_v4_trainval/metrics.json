@@ -1,0 +1,20 @@
+{
+  "model": "TFC-GCN v4",
+  "params": 193664,
+  "accuracy": 0.680135,
+  "precision": 0.738708,
+  "recall": 0.680135,
+  "f1": 0.67877,
+  "best_val_acc": 0.0,
+  "best_epoch": 106,
+  "n_test": 297,
+  "tta_rounds": 1,
+  "changes_vs_v3": [
+    "Loss: class-weighted CE + label_smoothing=0.1",
+    "LR: Adam(1e-3) + CosineAnnealingWarmRestarts(T0=50,T_mult=2)",
+    "Aug: + scaling suave global (sin jitter/masking)",
+    "Early stopping patience=30",
+    "TTA: promedio sobre 9 vistas (8 aug + 1 base)",
+    "weight_decay: 5e-4 (vs 1e-4 en v1/v2/v3)"
+  ]
+}

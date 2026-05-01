@@ -1,0 +1,17 @@
+{
+  "model": "TFC-GCN v3",
+  "params": 193664,
+  "accuracy": 0.693603,
+  "precision": 0.748306,
+  "recall": 0.693603,
+  "f1": 0.695882,
+  "best_val_acc": 0.716463,
+  "best_epoch": 95,
+  "n_test": 297,
+  "changes_vs_v1": [
+    "Optimizer: Adam(LR=1e-3) en lugar de SGD+Nesterov(LR=0.1)",
+    "LR schedule: CosineAnnealingLR en lugar de WarmupCosine custom",
+    "Loss: CrossEntropyLoss con label_smoothing=0.1",
+    "Augmentaci\u00f3n: temporal flip + ruido (sin flip horizontal)"
+  ]
+}

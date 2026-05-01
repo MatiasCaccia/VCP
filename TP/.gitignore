@@ -13,6 +13,8 @@ build/
 # ── Dataset crudo (demasiado grande para el repo — 21 GB) ─────────────────────
 raw_datasets/
 raw_data/
+baselines/frame_cache/
+baselines/frame_cache_64/
 
 # ── Features extraídas (84 MB de .npy — reproducibles con 02_extract_pose.py) ─
 processed_data/features/
