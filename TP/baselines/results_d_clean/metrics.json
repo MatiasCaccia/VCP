@@ -1,0 +1,11 @@
+{
+  "model": "MLP-Compact",
+  "params": 190518,
+  "accuracy": 0.656566,
+  "precision_weighted": 0.712966,
+  "recall_weighted": 0.656566,
+  "f1_weighted": 0.665797,
+  "best_val_acc": 0.658537,
+  "best_epoch": 100,
+  "n_test": 297
+}

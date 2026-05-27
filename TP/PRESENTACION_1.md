@@ -5,6 +5,11 @@
 **Email:** mcaccia@udesa.edu.ar  
 **Fecha:** Abril 2026
 
+> **Nota:** Este documento corresponde a la primera presentación ya completada. Narra la etapa
+> exploratoria del proyecto, incluyendo un problema metodológico en los splits que fue detectado
+> y corregido. El informe actualizado y los resultados definitivos están en `INFORME_FINAL.md`
+> y `COMPARACION_CLEAN.md`.
+
 > Este documento describe los puntos a abordar en la primera presentación del trabajo final,
 > incluyendo el guion narrativo, ideas visuales para cada diapositiva y los números reales
 > obtenidos. La presentación tiene un arco dramático intencionado: un resultado inicial que

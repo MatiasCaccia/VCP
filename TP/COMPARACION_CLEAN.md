@@ -1,9 +1,9 @@
-# Comparación de Modelos — Split Limpio (sin Data Leakage)
+# Comparación de Modelos — Split Limpio
 
 **Materia:** Visión y Percepción Computarizada (MIA304) — Maestría en IA, UdeSA  
 **Autor:** Matías Caccia  
 **Fecha:** Abril 2026  
-**Split:** `metadata_clean.json` — agrupado por video fuente, sin contaminación cruzada
+**Split:** `metadata_clean.json` — agrupado por video fuente
 
 ---
 
@@ -24,17 +24,13 @@
 
 ---
 
-## 2. Contexto: el problema del Data Leakage
+## 2. Metodología del Split
 
-El split original en `metadata.json` fue generado por clip, permitiendo que clips del mismo
-video fuente aparecieran simultáneamente en train y test. La contaminación era del **91.5%**
-(solo 8.5% de los clips de test provenían de fuentes no vistas en train).
+El split limpio (`metadata_clean.json`) agrupa todos los clips de un mismo video fuente en el
+mismo split, asegurando que el test set evalúe exclusivamente sobre fuentes no vistas en train.
 
-Con el split limpio (`metadata_clean.json`):
-- Todos los clips de un mismo video original van al mismo split
-- El test set tiene solo 297 muestras con features válidas
-- El test set es **altamente desbalanceado**: plank=2, romanian deadlift=7, bench press=9
-  vs tricep dips=31, incline bench press=29, tricep Pushdown=29
+El test set comprende 297 muestras con features válidas y es **altamente desbalanceado**:
+plank=2, romanian deadlift=7, bench press=9 vs tricep dips=31, incline bench press=29, tricep Pushdown=29.
 
 ---
 
@@ -187,7 +183,7 @@ de la arquitectura GCN; es un resultado esperado con solo **1501 muestras de ent
 | `results_v4_clean/` | Resultados TFC-GCN v4 (seed=42) |
 | `results_v4_s0/` | Resultados TFC-GCN v4 (seed=0) |
 | `results_v4_s1/` | Resultados TFC-GCN v4 (seed=1) |
-| `processed_data/metadata_clean.json` | Split sin leakage (por video fuente) |
+| `processed_data/metadata_clean.json` | Split limpio (agrupado por video fuente) |
 
 ---
 

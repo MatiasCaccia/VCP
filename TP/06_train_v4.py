@@ -1,5 +1,5 @@
 """
-TFC-GCN v4: entrenamiento mejorado con regularización avanzada.
+TFC-GCN v4: entrenamiento mejorado con regularización avanzada y augmentación espacial.
 
 Motivación:
   Los modelos v2/v3 con Adam alcanzan ~70% en el split limpio, mientras el MLP
@@ -8,17 +8,20 @@ Motivación:
 
 Cambios respecto a v3 (05_train_v3.py):
   [1] Loss: CE(ls=0.1) → ClassWeighted CE(ls=0.1)  — penaliza clases raras
-  [2] LR: Adam(1e-3)+CosineAnn → Adam(3e-4)+ReduceLROnPlateau  — adaptativo
-  [3] Augmentación: + scaling aleatorio + temporal jitter + joint masking
+  [2] LR: Adam(1e-3) + CosineAnnealingWarmRestarts(T0=50) — ciclos de exploración
+  [3] Augmentación espacial: rotación ±15° en XY, escala 0.85-1.15, jitter joints
   [4] Early stopping: patience=30 sobre val_acc (hasta 200 epochs)
   [5] TTA: promedio sobre 8 vistas aumentadas en evaluación
-  [6] weight_decay: 1e-4 → 5e-4  — más regularización L2
+  [6] weight_decay: 1e-4 (igual que v3)
 
 Sin flip horizontal (confirmado que destruye recall de deadlift en v2).
+Sin temporal jitter ni joint masking (destruyen patrones temporales sutiles).
 
 Ejecución:
     cd TP/ && python 06_train_v4.py
     python 06_train_v4.py --epochs 200 --output results_v4_clean
+    # Con features T=48 (requiere re-extracción previa con --t-frames 48):
+    python 06_train_v4.py --metadata processed_data/metadata_clean_t48.json --output results_v4_t48
 """
 import importlib.util
 import json
@@ -42,6 +45,13 @@ TFCGCN           = _mod.TFCGCN
 count_parameters = _mod.count_parameters
 
 
+# Joints de cara y extremidades distales: menor confianza típica en MediaPipe.
+# Cara (0-10): a menudo parcialmente visible u ocluida.
+# Extremidades distales (17-22, 29-32): dedos de manos/pies, frecuentemente fuera de cuadro.
+_LOW_CONF_JOINTS = np.array([0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10,
+                              17, 18, 19, 20, 21, 22, 29, 30, 31, 32])
+
+
 # ── Normalización ──────────────────────────────────────────────────────────────
 
 def compute_norm_stats(items: list) -> tuple:
@@ -56,13 +66,18 @@ def compute_norm_stats(items: list) -> tuple:
 
 class ExerciseDatasetV4(Dataset):
     """
-    Augmentaciones activas en entrenamiento (sin flip horizontal, sin jitter):
+    Augmentaciones activas en entrenamiento:
       [A] Flip temporal                 p=0.5  — invierte el orden de frames
       [B] Ruido gaussiano σ=0.01        p=1.0  — igual que v1/v2/v3
-      [C] Scaling aleatorio 0.95-1.05   p=0.4  — escala global suave del esqueleto
+      [C] Scaling aleatorio 0.85-1.15   p=0.5  — simula distancia al sujeto (ampliado de ±5%)
+      [D] Rotación 2D en plano XY ±15°  p=0.5  — simula variación de ángulo de cámara
+      [E] Jitter por joint σ=0.005              — ruido extra en joints de baja confianza
+                                                  (cara 0-10, extremidades 17-22, 29-32)
 
-    Nota: el temporal jitter y joint masking se descartaron porque destruyen
-    los patrones temporales de ejercicios similares (deadlift vs romanian deadlift).
+    Descartadas (destruyen patrones temporales sutiles deadlift/romanian deadlift):
+      - Temporal jitter (desplazamiento circular de frames)
+      - Joint masking (apagado de joints aleatorios)
+      - Flip horizontal (crea ejemplos indistinguibles deadlift↔t_bar_row)
     """
 
     def __init__(self, items: list, augment: bool = False,
@@ -89,17 +104,37 @@ class ExerciseDatasetV4(Dataset):
                torch.tensor(self.items[idx]['label'], dtype=torch.long)
 
     def _augment(self, feat: np.ndarray) -> np.ndarray:
-        # [A] Flip temporal
+        # [A] Flip temporal: invierte la secuencia de frames
         if np.random.rand() < 0.5:
             feat = feat[:, ::-1, :].copy()
 
-        # [B] Ruido gaussiano (σ igual a v1/v2/v3)
+        # [B] Ruido gaussiano base — garantiza que feat sea un array nuevo y escribible
         feat = feat + np.random.normal(0, 0.01, feat.shape).astype(np.float32)
 
-        # [C] Scaling aleatorio global (suave)
-        if np.random.rand() < 0.4:
-            scale = np.random.uniform(0.95, 1.05)
+        # [C] Scaling aleatorio global: simula distintas distancias sujeto-cámara
+        if np.random.rand() < 0.5:
+            scale = np.random.uniform(0.85, 1.15)
             feat = feat * scale
+
+        # [D] Rotación 2D en el plano XY: simula variación de ángulo de cámara (±15°)
+        # Se aplica a los canales x,y de J (0,1), B (3,4) y C (6,7).
+        # B y C son diferencias de posición y se transforman bajo la misma rotación.
+        if np.random.rand() < 0.5:
+            theta = np.random.uniform(-15.0, 15.0) * (np.pi / 180.0)
+            cos_t, sin_t = float(np.cos(theta)), float(np.sin(theta))
+            for x_ch, y_ch in ((0, 1), (3, 4), (6, 7)):
+                # Calcular x_new antes de actualizar feat[x_ch] para evitar aliasing
+                x_new = cos_t * feat[x_ch] - sin_t * feat[y_ch]
+                feat[y_ch] = sin_t * feat[x_ch] + cos_t * feat[y_ch]
+                feat[x_ch] = x_new
+
+        # [E] Jitter diferenciado: ruido σ=0.005 adicional en joints de baja confianza
+        # (cara 0-10, dedos de manos 17-22, dedos de pies 29-32)
+        jitter = np.random.normal(
+            0, 0.005,
+            (feat.shape[0], feat.shape[1], len(_LOW_CONF_JOINTS))
+        ).astype(np.float32)
+        feat[:, :, _LOW_CONF_JOINTS] = feat[:, :, _LOW_CONF_JOINTS] + jitter
 
         return feat
 
@@ -280,10 +315,9 @@ def evaluate_with_tta(model, test_items, device, class_names, output_dir,
         'changes_vs_v3': [
             'Loss: class-weighted CE + label_smoothing=0.1',
             'LR: Adam(1e-3) + CosineAnnealingWarmRestarts(T0=50,T_mult=2)',
-            'Aug: + scaling suave global (sin jitter/masking)',
+            'Aug: flip temporal + ruido + scaling(0.85-1.15) + rot2D(±15°) + jitter joints bajos',
             'Early stopping patience=30',
             'TTA: promedio sobre 9 vistas (8 aug + 1 base)',
-            'weight_decay: 5e-4 (vs 1e-4 en v1/v2/v3)',
         ],
     }
     with open(output_dir / 'metrics.json', 'w') as f:
@@ -374,7 +408,7 @@ def main():
     print("=" * 65)
     print(f"  [1] Loss:    ClassWeighted CE + label_smoothing=0.1")
     print(f"  [2] LR:      Adam({args.lr}) + CosineAnnealingWarmRestarts(T0=50)")
-    print(f"  [3] Aug:     flip temporal + ruido + scaling suave (sin jitter/masking)")
+    print(f"  [3] Aug:     flip temporal + ruido + scaling(0.85-1.15) + rot2D(±15°) + jitter joints")
     print(f"  [4] ES:      patience={args.patience}")
     print(f"  [5] TTA:     {args.tta}+1 vistas en evaluación")
     print(f"  [6] WD:      {args.weight_decay}")

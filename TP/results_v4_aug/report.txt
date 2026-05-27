@@ -1,0 +1,32 @@
+TFC-GCN v4
+Accuracy: 0.7239
+Precision: 0.7677
+Recall: 0.7239
+F1-Score: 0.7223
+Params: 193,664
+TTA rounds: 1
+
+                     precision    recall  f1-score   support
+
+barbell biceps curl       0.65      0.73      0.69        15
+        bench press       0.50      0.56      0.53         9
+           deadlift       0.42      1.00      0.59        10
+        hammer curl       0.56      0.56      0.56         9
+         hip thrust       0.73      0.95      0.83        20
+incline bench press       0.72      0.72      0.72        29
+      lateral raise       0.59      1.00      0.74        10
+      leg extension       1.00      0.94      0.97        17
+         leg raises       0.92      0.73      0.81        15
+              plank       1.00      0.50      0.67         2
+            pull Up       0.80      0.84      0.82        19
+            push-up       1.00      0.93      0.97        15
+  romanian deadlift       0.00      0.00      0.00         7
+      russian twist       1.00      0.70      0.82        10
+              squat       1.00      0.81      0.89        26
+          t bar row       0.77      0.42      0.54        24
+    tricep Pushdown       0.57      0.79      0.67        29
+        tricep dips       0.94      0.48      0.64        31
+
+           accuracy                           0.72       297
+          macro avg       0.73      0.70      0.69       297
+       weighted avg       0.77      0.72      0.72       297

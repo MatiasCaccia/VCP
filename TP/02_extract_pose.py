@@ -18,9 +18,11 @@ from mediapipe.tasks import python as mp_python
 from mediapipe.tasks.python import vision as mp_vision
 
 NUM_JOINTS = 33
-T_FRAMES = 32
+T_FRAMES = 32  # default; usar --t-frames 48 para mayor resolución temporal
 # Nota: los videos del dataset tienen ~37 frames (1.48s @ 25fps).
-# 32 evita repetición excesiva de frames al hacer linspace sampling.
+# T=32: ratio ~1:1.16 — sin repetición excesiva de frames (muestreo casi 1:1).
+# T=48: ratio ~1:0.77 — mayor resolución temporal para los TFC Blocks.
+#        Con stride=2 en capas 3 y 4: 48→24→12 (vs 32→16→8 con T=32).
 
 MODEL_URL  = ("https://storage.googleapis.com/mediapipe-models/"
               "pose_landmarker/pose_landmarker_lite/float16/latest/"
@@ -138,20 +140,25 @@ def compute_relative_displacement(skeleton: np.ndarray) -> np.ndarray:
     return disp
 
 
-def process_video(video_path: str, detector) -> np.ndarray | None:
+def process_video(video_path: str, detector,
+                  t_frames: int = T_FRAMES) -> np.ndarray | None:
     """
     Extrae features (9, T, V) de un video.
     Channels: J(0-2) | B(3-5) | C(6-8)
+
+    Args:
+        t_frames: número de frames a muestrear por video (default: T_FRAMES=32).
+                  Usar 48 para mayor resolución temporal.
     """
     cap = cv2.VideoCapture(video_path)
     if not cap.isOpened():
         return None
-    frames = sample_frames_uniform(cap, T_FRAMES)
+    frames = sample_frames_uniform(cap, t_frames)
     cap.release()
 
     raw = [detect_landmarks(detector, f) for f in frames]
     detected = sum(1 for r in raw if r is not None)
-    if detected < T_FRAMES * 0.5:
+    if detected < t_frames * 0.5:
         return None
 
     skeleton = fill_missing(raw)
@@ -167,15 +174,64 @@ def process_video(video_path: str, detector) -> np.ndarray | None:
 
 def main():
     import argparse
-    parser = argparse.ArgumentParser(description="Extrae poses MediaPipe")
-    parser.add_argument('--metadata', default='processed_data/metadata.json')
-    parser.add_argument('--output',   default='processed_data/features')
+    parser = argparse.ArgumentParser(
+        description="Extrae poses MediaPipe y calcula features J/B/C.",
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+        epilog="""
+Ejemplos:
+  # Extracción estándar T=32 (default, sobreescribe metadata.json):
+  python 02_extract_pose.py --metadata processed_data/metadata_clean.json
+
+  # Extracción T=48 en directorio separado, sin sobreescribir:
+  python 02_extract_pose.py \\
+      --metadata processed_data/metadata_clean.json \\
+      --t-frames 48 \\
+      --output processed_data/features_t48 \\
+      --output-metadata processed_data/metadata_clean_t48.json
+
+  # Luego entrenar con T=48:
+  python 06_train_v4.py --metadata processed_data/metadata_clean_t48.json \\
+                        --output results_v4_t48
+""")
+    parser.add_argument('--metadata', default='processed_data/metadata.json',
+                        help='JSON de metadata de entrada (default: processed_data/metadata.json)')
+    parser.add_argument('--output', default=None,
+                        help='Directorio de salida para tensores .npy '
+                             '(default: processed_data/features para T=32, '
+                             'processed_data/features_t<N> para T≠32)')
+    parser.add_argument('--output-metadata', default=None,
+                        help='Ruta del JSON de metadata de salida con feature_path actualizados '
+                             '(default: sobreescribe --metadata)')
+    parser.add_argument('--t-frames', type=int, default=T_FRAMES,
+                        help=f'Frames a muestrear por video (default: {T_FRAMES}). '
+                             'Usar 48 para mayor resolución temporal sin re-extraer features T=32.')
     args = parser.parse_args()
+
+    t_frames = args.t_frames
+
+    # Directorio de salida: por defecto separado cuando T ≠ 32 para no sobreescribir
+    if args.output:
+        feat_dir = Path(args.output)
+    elif t_frames == 32:
+        feat_dir = Path('processed_data/features')
+    else:
+        feat_dir = Path(f'processed_data/features_t{t_frames}')
+
+    # Metadata de salida: por defecto sobreescribe la entrada
+    out_meta_path = Path(args.output_metadata) if args.output_metadata else Path(args.metadata)
+
+    print(f"Extracción de poses — T={t_frames} frames")
+    print(f"  Input metadata:  {args.metadata}")
+    print(f"  Output features: {feat_dir}/")
+    print(f"  Output metadata: {out_meta_path}")
+    if t_frames != 32 and out_meta_path == Path(args.metadata):
+        print("  ADVERTENCIA: T≠32 pero --output-metadata no especificado. "
+              "Se sobreescribirá el metadata original. "
+              "Usar --output-metadata para preservar el T=32 original.")
 
     with open(args.metadata) as f:
         metadata = json.load(f)
 
-    feat_dir = Path(args.output)
     feat_dir.mkdir(parents=True, exist_ok=True)
 
     detector = make_detector()
@@ -193,7 +249,7 @@ def main():
                 item['feature_path'] = str(out_path)
                 continue
 
-            features = process_video(item['path'], detector)
+            features = process_video(item['path'], detector, t_frames)
             if features is None:
                 failed.append(item['path'])
                 item['feature_path'] = None
@@ -204,14 +260,15 @@ def main():
 
     detector.close()
 
-    with open(args.metadata, 'w') as f:
+    with open(out_meta_path, 'w') as f:
         json.dump(metadata, f, indent=2)
 
     total = sum(len(metadata[s]) for s in ('train', 'val', 'test'))
-    print(f"\n✓ Extracción completa. OK: {total-len(failed)}/{total} | "
+    print(f"\n✓ Extracción completa (T={t_frames}). OK: {total-len(failed)}/{total} | "
           f"Fallos: {len(failed)}")
     if failed:
         print(f"  Primeros fallos: {failed[:3]}")
+    print(f"\nMetadata guardada en: {out_meta_path}")
 
 
 if __name__ == '__main__':

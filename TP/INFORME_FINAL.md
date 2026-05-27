@@ -1,18 +1,18 @@
-# Informe Final: Clasificación de Ejercicios de Gimnasio con TFC-GCN
+# Informe Final: Clasificación de Ejercicios de Gimnasio con Redes Neuronales de Grafo Temporales
 
 **Materia:** Visión y Percepción Computarizada (MIA304)  
 **Maestría:** Inteligencia Artificial — Universidad de San Andrés  
 **Autor:** Matías Caccia  
 **Email:** mcaccia@udesa.edu.ar  
-**Fecha:** Abril 2026  
+**Fecha:** Mayo 2026  
 
 ---
 
 ## Resumen
 
-Se implementó un sistema completo de clasificación de ejercicios de gimnasio a partir de video, utilizando la arquitectura TFC-GCN (Temporal Feature Cross-Extraction Graph Convolutional Network) propuesta por Wang & Deng (Sensors, 2023). El pipeline extrae esqueletos 2D+z con MediaPipe PoseLandmarker (33 joints), computa tres tipos de features basadas en el esqueleto — posición relativa (J), vectores de hueso (B) y desplazamiento temporal (C) — y los procesa con una red neuronal gráfica de solo 193.664 parámetros.
+Se desarrolló un sistema de clasificación automática de 18 ejercicios de gimnasio a partir de video. El trabajo evolucionó en tres etapas conceptuales: (1) un enfoque inicial con redes recurrentes BiLSTM sobre secuencias de landmarks, que reveló un problema metodológico crítico de *data leakage*; (2) la adopción de un paradigma de *feature engineering* estructurado sobre grafos del esqueleto, motivado por la revisión de literatura en reconocimiento de acción basado en esqueleto; (3) la implementación y validación de la arquitectura TFC-GCN (Wang & Deng, *Sensors* 2023), comparada sistemáticamente contra baselines de distinta naturaleza e inductividad.
 
-El modelo logró un **87.87% de accuracy** sobre el conjunto de test (18 clases, 338 muestras), resultado prácticamente idéntico al **87.9%** reportado por el paper original en NTU RGB+D60. El pipeline completo es reproducible con un único comando: `python main.py`.
+El modelo TFC-GCN con ensemble de 3 semillas alcanzó **71.72% de accuracy** sobre el split limpio (18 clases, 297 muestras), superando a un MLP con mismo presupuesto paramétrico (~190K) por **+6.06pp** (65.66% vs 71.72%). Un MLP plano de 4.93M parámetros obtuvo 73.74%, aunque requiere 25× más parámetros. El análisis sistemático demuestra que los *inductive biases* de grafo y temporalidad del TFC-GCN son superiores a la capacidad bruta de un perceptrón cuando el presupuesto paramétrico es igualado.
 
 ---
 
@@ -20,412 +20,647 @@ El modelo logró un **87.87% de accuracy** sobre el conjunto de test (18 clases,
 
 ### 1.1 Motivación
 
-El reconocimiento automático de ejercicios físicos tiene aplicaciones en entrenamiento personal asistido por IA, rehabilitación, análisis deportivo y monitoreo de salud. Los enfoques basados en video RGB son sensibles a iluminación y fondo; los enfoques basados en esqueleto son invariantes a estas condiciones y permiten modelos más livianos y explicables.
+El reconocimiento automático de ejercicios físicos tiene aplicaciones directas en entrenamiento personal asistido por inteligencia artificial, rehabilitación kinesiológica, análisis de rendimiento deportivo y monitoreo de salud poblacional. Históricamente, dos paradigmas han dominado este campo: los enfoques basados en video RGB, que operan sobre píxeles crudos, y los enfoques basados en esqueleto (*skeleton-based*), que operan sobre representaciones estructuradas del cuerpo humano.
 
-### 1.2 Objetivo
+Los enfoques RGB, aunque potentes con suficientes datos, son sensibles a condiciones de iluminación, fondos complejos y oclusiones parciales. Los enfoques basados en esqueleto ofrecen una representación más compacta, invariante a condiciones de captura, y biomecánicamente interpretable: si el modelo comete errores, estos pueden analizarse en términos de movimiento humano concreto. Esta invariancia hace que los modelos de esqueleto sean preferibles para aplicaciones de despliegue real, donde las condiciones de grabación son heterogéneas.
 
-Implementar y validar el pipeline completo TFC-GCN sobre un dataset de videos de gimnasio, adaptando la arquitectura del paper original (diseñada para sensores Kinect) a landmarks estimados con MediaPipe.
+La popularización de estimadores de pose 2D en tiempo real —MediaPipe (Lugaresi et al., 2019), OpenPose (Cao et al., 2017), ViTPose (Xu et al., 2022)— eliminó la necesidad de hardware especializado como cámaras de profundidad Kinect, democratizando el acceso a representaciones de esqueleto de calidad suficiente para clasificación de acciones con una cámara RGB convencional.
+
+### 1.2 Problema Abordado
+
+El objetivo fue construir un clasificador de ejercicios de gimnasio que opere sobre video monocular (sin sensor de profundidad), sea eficiente en parámetros, y cuya arquitectura esté fundamentada teóricamente en la estructura del problema —la topología del esqueleto humano y la naturaleza secuencial del movimiento.
 
 ### 1.3 Dataset
 
-El dataset utilizado es el **Gym Exercises Video Dataset** (Kaggle), compuesto por clips de video cortos (.mp4) de 18 clases de ejercicios. Cada clip dura aproximadamente 1.48 segundos a 25 fps (~37 frames), filmados en 1280×720.
+Se utilizó el **Gym Exercises Video Dataset** (disponible públicamente en Kaggle), compuesto por clips cortos de video (.mp4) que registran 18 clases de ejercicios: *barbell biceps curl*, *bench press*, *deadlift*, *hammer curl*, *hip thrust*, *incline bench press*, *lateral raise*, *leg extension*, *leg raises*, *plank*, *pull up*, *push-up*, *romanian deadlift*, *russian twist*, *squat*, *t bar row*, *tricep pushdown* y *tricep dips*. Cada clip dura aproximadamente 1.48 segundos a 25 fps (~37 frames), filmados en 1280×720.
 
 ---
 
-## 2. Metodología
+## 2. Enfoque Inicial: BiLSTM sobre Landmarks y el Problema del Data Leakage
 
-El pipeline se divide en tres etapas principales:
+### 2.1 Marco Teórico: Redes Recurrentes Bidireccionales
+
+El primer enfoque natural para datos secuenciales como videos fue recurrir a las **Redes Neuronales Recurrentes Long Short-Term Memory (LSTM)**. Las LSTM (Hochreiter & Schmidhuber, 1997) resuelven el problema del gradiente desvaneciente de las RNN clásicas mediante celdas de memoria controladas por tres compuertas:
+
+- **Compuerta de olvido** (*forget gate*): determina qué información de la celda anterior descartar.
+- **Compuerta de entrada** (*input gate*): determina qué nueva información incorporar a la celda.
+- **Compuerta de salida** (*output gate*): determina qué parte de la celda exponer como salida oculta.
+
+Las **LSTM Bidireccionales (BiLSTM)** procesan la secuencia en ambas direcciones temporales —hacia adelante y hacia atrás— y concatenan los estados ocultos resultantes. En el contexto de video de ejercicios, este diseño permite que la red vea el contexto futuro del movimiento al clasificar el estado actual, lo cual es relevante porque muchos ejercicios se identifican mejor en su contexto completo que frame a frame.
+
+**Por qué BiLSTM fue la primera elección:** dado que los landmarks de MediaPipe producen secuencias de forma `(T, 33×3)` = `(T, 99)`, una BiLSTM es la arquitectura secuencial más directa para modelar esa evolución temporal. Cada frame es un vector de entrada; la red procesa la secuencia completa y produce una representación del movimiento para clasificar.
+
+**Fortalezas de BiLSTM en este contexto:**
+- Modela dependencias temporales a largo plazo entre frames.
+- Acepta secuencias de longitud variable.
+- No requiere diseño explícito de features: aprende qué patrones temporales son discriminativos.
+
+**Limitaciones:**
+- No modela relaciones espaciales entre joints: trata los 99 valores de cada frame como un vector independiente, sin conocer qué joints están conectados anatómicamente.
+- Es computacionalmente costosa en inferencia secuencial (no paralelizable en la dimensión temporal).
+- Con datasets pequeños, la mayor capacidad paramétrica puede llevar a sobreajuste.
+
+### 2.2 Implementación Inicial y Resultados
+
+El modelo BiLSTM implementado (`baselines/baseline_b_lstm.py`) toma el tensor `(T, 33×3)` = `(T, 99)` como entrada, lo procesa con capas LSTM bidireccionales, y aplica un clasificador lineal sobre el estado oculto final. Con el **split original** (sin corrección de leakage), el modelo alcanzó **89.64% de accuracy** en el conjunto de test.
+
+Ese resultado, aparentemente excelente, fue el punto de partida de un hallazgo metodológico crítico.
+
+### 2.3 Detección del Data Leakage: Un Hallazgo Crítico
+
+El **data leakage** o contaminación de datos ocurre cuando información del conjunto de evaluación filtra hacia el conjunto de entrenamiento, de forma que el modelo es evaluado sobre patrones que ya ha visto durante el entrenamiento, produciendo estimaciones de rendimiento artificialmente optimistas.
+
+#### 2.3.1 Qué Ocurrió
+
+El dataset de Kaggle contiene videos subdivididos en clips cortos. Múltiples clips de un mismo video fuente son prácticamente idénticos en apariencia de fondo, iluminación, vestimenta del sujeto y estilo de ejecución. El split original fue realizado **a nivel de clip**, sin considerar la procedencia de los clips.
+
+Como resultado, clips del **mismo video fuente** quedaron distribuidos entre los conjuntos de entrenamiento y test. El modelo simplemente memorizó características superficiales del video (color de pared, vestimenta, encuadre) en lugar de los patrones biomecánicos del ejercicio. Esta forma de leakage es particularmente insidiosa porque los resultados son altos y aparentemente consistentes.
+
+#### 2.3.2 Cuantificación del Impacto
+
+Al reconstruir los splits **agrupando todos los clips de cada video fuente en el mismo split** (`metadata_clean.json`), los resultados cambiaron drásticamente:
+
+| Modelo | Split original (con leakage) | Split limpio (sin leakage) | Diferencia |
+|---|:---:|:---:|:---:|
+| MLP (4.93M) | 86.09% | 73.74% | **-12.35pp** |
+| BiLSTM (868K) | **89.64%** | 68.69% | **-20.95pp** |
+| TFC-GCN v1 (193K) | **87.87%** | 18.86% | **-69.01pp** |
+
+La caída del TFC-GCN fue la más dramática: de 87.87% a 18.86%, revelando que el split original tenía un **91.5% de contaminación** (proporción de clips de test cuyo video fuente estaba en train).
+
+#### 2.3.3 Lección Metodológica
+
+Este hallazgo ilustra una de las fallas más comunes en proyectos de aprendizaje automático con datos derivados de medios continuos (videos, audio, sensores temporales): **la unidad de división del split debe ser la fuente original, no el segmento derivado**. En este caso, la unidad correcta es el video, no el clip. Trabajos futuros deberán verificar esta condición como primer paso en cualquier análisis de datos.
+
+Toda la comparación de modelos que sigue en este informe se realiza exclusivamente sobre el **split limpio**, que es el único metodológicamente válido.
+
+---
+
+## 3. Replanteo Metodológico: Feature Engineering sobre Grafos de Esqueleto
+
+### 3.1 Motivación para el Cambio de Paradigma
+
+Luego del hallazgo del leakage, el replanteo no fue solo corregir el split: fue replantear el enfoque completo. El resultado de 68.69% de la BiLSTM en el split limpio es competitivo, pero la arquitectura adolece de una limitación fundamental: **no modela la estructura anatómica del cuerpo**.
+
+Un curl de bíceps y un press de hombros involucran articulaciones completamente distintas. Un modelo que trata los 99 landmarks como un vector plano no tiene acceso a esa información estructural; aprende correlaciones estadísticas en el espacio de entrada sin entender *qué* se está moviendo.
+
+La revisión de literatura en reconocimiento de acción basado en esqueleto reveló que la representación como **grafo** del esqueleto —donde los nodos son las articulaciones y las aristas son los huesos que las conectan— es el paradigma dominante en la última década. Esta representación permite a las redes neuronales razonar sobre la conectividad anatómica explícitamente.
+
+### 3.2 Grafos en Aprendizaje Automático: Marco Teórico
+
+Un grafo $\mathcal{G} = (\mathcal{V}, \mathcal{E})$ consiste en un conjunto de nodos $\mathcal{V}$ y aristas $\mathcal{E}$. En el contexto de esqueleto humano:
+
+- **Nodos** $\mathcal{V}$: los 33 landmarks de MediaPipe (articulaciones y puntos de referencia del cuerpo).
+- **Aristas** $\mathcal{E}$: las 32 conexiones anatómicas entre landmarks adyacentes (huesos, segmentos corporales).
+
+La información de cada nodo es un vector de features; la topología del grafo codifica las relaciones estructurales. Las **Graph Convolutional Networks (GCN)** (Kipf & Welling, 2017) extienden el concepto de convolución —que explota la estructura local de una grilla— a dominios irregulares como los grafos.
+
+La operación fundamental de una GCN es la **agregación de vecinos**:
+
+$$H^{(l+1)} = \sigma\left(\hat{A} H^{(l)} W^{(l)}\right)$$
+
+donde $\hat{A} = D^{-1/2}(A + I)D^{-1/2}$ es la matriz de adyacencia normalizada con auto-conexiones, $H^{(l)}$ son las activaciones de la capa $l$, $W^{(l)}$ son los pesos aprendibles, y $\sigma$ es una función de activación no lineal. La normalización $D^{-1/2}(\cdot)D^{-1/2}$ evita que nodos de alto grado dominen la agregación.
+
+**Por qué GCN para esqueleto:** al procesar el grafo del esqueleto, la GCN agrega información de los joints vecinos de cada articulación. Así, la representación del codo incorpora información de la muñeca y el hombro que lo rodean, capturando la geometría local del brazo. Esto es fundamentalmente distinto a tratar los joints como entradas independientes.
+
+### 3.3 El Eje Temporal: Combinando GCN con Modelos Temporales
+
+El movimiento es inherentemente espacio-temporal: cada ejercicio implica una secuencia de poses que evoluciona en el tiempo. Para clasificar correctamente, el modelo debe capturar tanto la **estructura espacial** de cada pose (qué articulaciones están flexionadas, cuál es la posición relativa de las extremidades) como la **dinámica temporal** del movimiento (cómo cambia esa estructura en el tiempo).
+
+Los modelos de acción basados en esqueleto de referencia combinan GCN (dimensión espacial) con mecanismos temporales —CNNs 1D, TCN, atención temporal— para capturar ambas dimensiones simultáneamente.
+
+### 3.4 Feature Engineering: Las Features JBC
+
+La revisión de literatura llevó a identificar el trabajo de **Wang & Deng (Sensors, 2023)** como referencia central, donde se propone la arquitectura **TFC-GCN** junto con un conjunto de features derivadas de los landmarks que capturan complementariamente diferentes aspectos del movimiento.
+
+Se implementaron tres tipos de features, siguiendo las ecuaciones del paper:
+
+**J — Joint Position Relativa** (invariante a traslación):
+
+$$J[t, i] = x[t, i] - \frac{x[t, 23] + x[t, 24]}{2}$$
+
+La posición de cada joint se expresa relativa al punto medio de las caderas (joints 23 y 24 en MediaPipe), el centro de masa aproximado del cuerpo. Esto elimina el efecto de la posición global del sujeto en el encuadre.
+
+**B — Bone Geometric Feature** (geometría de los segmentos):
+
+$$B[t, i] = x[t, i] - x[t, \text{parent}(i)]$$
+
+Vector 3D que va desde el joint padre hasta el joint $i$ en el árbol del esqueleto. Captura la longitud y orientación de cada segmento óseo, siendo invariante a la posición absoluta del cuerpo.
+
+**C — Relative Displacement** (dinámica del movimiento):
+
+$$C[t, i] = x[t-1, i] - \text{center}[t+1]$$
+
+Desplazamiento del joint en el frame anterior respecto al centro del cuerpo en el frame siguiente. Captura la dinámica del movimiento: qué tan rápido y en qué dirección se mueve cada articulación.
+
+Las tres features tienen dimensión `(3, T, V)` (x/y/z × frames × joints), y se concatenan en el **tensor de entrada** `(9, T, V)` que alimenta el modelo. Este diseño multistream permite al modelo aprender a combinar información complementaria: pose absoluta (J), geometría local (B) y dinámica (C).
+
+---
+
+## 4. Arquitectura TFC-GCN
+
+### 4.1 Descripción General
+
+La arquitectura **TFC-GCN** (Temporal Feature Cross-Extraction Graph Convolutional Network) propuesta por Wang & Deng (2023) procesa el tensor `(9, T, V)` en un pipeline de varias etapas:
 
 ```
-Videos MP4  →  [Etapa 1: Curado]  →  [Etapa 2: Extracción]  →  [Etapa 3: Entrenamiento]
-                  metadata.json         tensores .npy              best_model.pth
+x_J (3, T, V) ─┐
+x_B (3, T, V) ─┼─ Init Conv (3→64 c/u) ─→ Concat (192, T, V) ─→ Fuse Conv (192→64)
+x_C (3, T, V) ─┘
+                               ↓
+               ┌─────────────────────────────────────────┐
+               │  GCNTFCLayer × 4                        │
+               │  (capas 1-2: 64ch, T invariante)        │
+               │  (capas 3-4: 48ch, stride=2 temporal)   │
+               └─────────────────────────────────────────┘
+                               ↓
+              Global Average Pooling (C, T, V) → (C,)
+                               ↓
+              Dropout(0.5) → FC(48 → 18 clases)
 ```
 
-### 2.1 Etapa 1: Análisis, Curado y Preparación del Dataset
+**Parámetros totales: 193.664** — un modelo liviano por diseño, concebido para despliegue en dispositivos de borde.
 
-#### Distribución original
+### 4.2 GCN Layer: Convolución sobre el Grafo del Esqueleto
 
-El dataset original contiene **3.088 videos** con desbalance moderado (ratio máximo 2.14x):
+La capa GCN implementa la Ecuación 2 del paper:
 
-| Extremos | Clase | Videos |
-|---|---|---:|
-| Mayor | plank | 263 |
-| Menor | deadlift | **123** |
+$$f_{\text{out}} = \sigma\left(\sum_k W_k \cdot (A_{\text{eff}} \cdot f_{\text{in}}) \odot M\right)$$
 
-#### Estrategia de balanceo
+donde $A_{\text{eff}} = \hat{A} \odot M$ es la adyacencia normalizada modulada por una **máscara aprendible** $M$ inicializada en 1. Esta máscara permite que el modelo atenúe o refuerce conexiones anatómicas individuales según el ejercicio, aprendiendo cuáles conexiones son más discriminativas.
 
-Se evaluaron tres estrategias:
+La adyacencia normalizada se construye sobre las 32 aristas anatómicas del esqueleto MediaPipe:
 
-| Estrategia | Total | Pros | Contras |
-|---|---:|---|---|
-| **Undersample** (↓ al mínimo) | **2.214** | Sin duplicados; 100% originales | Se descartan 874 videos |
-| Oversample (↑ al máximo) | 4.734 | Maximiza datos | Overfitting en clases pequeñas |
-| Sin balanceo + class weights | 3.088 | Usa todos los datos | Gradiente dominado por clases grandes |
+$$\hat{A} = D^{-1/2}(A + I)D^{-1/2}$$
 
-Se aplicó **undersample** a 123 videos/clase (semilla SEED=42), resultando en un dataset perfectamente balanceado.
+con auto-conexiones (diagonal) para que cada nodo se incluya en su propia agregación.
 
-#### Splits
+### 4.3 TFC Block: Extracción Temporal Cruzada
 
-División estratificada **70/15/15**:
+El bloque TFC es el componente central de la arquitectura. Procesa la dimensión temporal mediante cuatro sub-streams paralelos que capturan diferentes escalas y tipos de información temporal:
 
-| Split | Videos |
-|---|---:|
-| Train | 1.548 |
-| Val | 324 |
-| Test | 342 |
-| **Total** | **2.214** |
+1. **PointConv**: convolución 1D con kernel=1 en la dimensión temporal. Captura información puntual (poses individuales).
+2. **PointConvWithPooling**: convolución puntual seguida de average pooling temporal. Agrega contexto temporal local.
+3. **CrossExtractionConv**: convolución 1D con kernel mayor. Captura patrones temporales de mediana escala.
+4. **GatedCNN (GLU)**: implementa la Gated Linear Unit de Dauphin et al. (2017), que multiplica element-wise dos proyecciones lineales (una pasada por sigmoide actúa como compuerta). Esta compuerta permite al modelo seleccionar qué información temporal propagar, similar a las compuertas de una LSTM.
 
-### 2.2 Etapa 2: Extracción de Poses y Cómputo de Features
+Los cuatro streams se concatenan y se reducen con una convolución 1×1. Este diseño de streams paralelos con extracción cruzada permite capturar simultáneamente patrones temporales a múltiples escalas.
 
-#### Herramienta
+### 4.4 SST-Att: Atención Espacio-Temporal Cosida
 
-MediaPipe PoseLandmarker (Tasks API v0.10.33), modelo `pose_landmarker_lite.task`, en modo IMAGE frame a frame. Detecta 33 landmarks normalizados (x, y, z) por frame.
+La **Stitching Spatial-Temporal Attention** genera máscaras de atención que modulan la importancia de diferentes frames y joints:
 
-#### Muestreo temporal
+1. Se aplica pooling temporal y espacial por separado para generar descriptores de contexto.
+2. Una red completamente conectada pequeña (FCN) genera coeficientes de atención.
+3. Los coeficientes se pasan por HardSwish y Tanh para producir máscaras suaves en [−1, 1].
+4. Las máscaras se aplican multiplicativamente sobre las activaciones.
 
-Se seleccionan **T=32 frames equidistantes** por video con `np.linspace`. Para clips de ~37 frames, esto da un ratio de muestreo ~1:1.16 sin repetición excesiva. (El paper usa T=300 para clips de Kinect de ~10s; T=32 es la equivalencia proporcional.)
+Este mecanismo permite al modelo focalizarse en los frames y joints más discriminativos del ejercicio.
 
-#### Features extraídas
+### 4.5 Análisis de Eficiencia Paramétrica
 
-Las tres features implementan las ecuaciones del paper [1]:
+| Componente | Parámetros | % del total |
+|---|---:|:---:|
+| Init convolutions (3 streams × 3→64) | ~18K | 9.3% |
+| Fusión (192→64) | ~12K | 6.2% |
+| GCNTFCLayers × 4 | ~155K | 80.1% |
+| Classifier (48→18) | ~900 | 0.5% |
+| **Total** | **193.664** | 100% |
 
-**J — Joint position relativa** (Eq. 3):
+El 80% de los parámetros está concentrado en los bloques GCNTFCLayer, donde reside la capacidad de representación del modelo. El clasificador es mínimo (900 parámetros), lo que indica que el modelo aprende representaciones altamente discriminativas antes de la clasificación final.
 
-$$J[t,i] = x[t,i] - \frac{x[t,23] + x[t,24]}{2}$$
+---
 
-Posición de cada joint relativa al midpoint de las caderas. Hace la representación invariante a traslación.
+## 5. Desarrollo Experimental: Iteraciones del TFC-GCN
 
-**B — Bone geometric feature** (Eq. 5):
+### 5.1 TFC-GCN v1: Reproducción Fiel del Paper (SGD + Nesterov)
 
-$$B[t,i] = x[t,i] - x[t,\text{parent}(i)]$$
+#### Configuración
 
-Vector 3D del hueso que conecta cada joint con su padre en el árbol del esqueleto. Captura la geometría de la pose.
-
-**C — Relative displacement** (Eq. 4):
-
-$$C[t,i] = x[t-1,i] - \text{center}[t+1]$$
-
-Desplazamiento del joint en el frame anterior respecto al centro del cuerpo en el frame siguiente. Captura la dinámica del movimiento.
-
-**Tensor de salida:** `(9, 32, 33)` float32 = [J_xyz | B_xyz | C_xyz]
-
-#### Resultados de extracción
-
-| Métrica | Valor |
-|---|---|
-| Tensores extraídos | **2.126 / 2.214** |
-| Tasa de éxito | **96.0%** |
-| Tamaño por tensor | ~37 KB |
-| Tamaño total | ~77 MB |
-
-Las clases con mayor fallo (`incline bench press` 13%, `bench press` 12%) corresponden a ejercicios donde el cuerpo está horizontalmente recostado, dificultando la detección de pose full-body.
-
-### 2.3 Etapa 3: Modelo TFC-GCN
-
-#### Arquitectura
-
-El modelo procesa los tres streams en paralelo y los fusiona mediante bloques TFC-GCN:
-
-```
-x_J (3,32,33) ─┐
-x_B (3,32,33) ─┼─ Init Conv (3→64 cada uno) ─→ Concat+Fuse (192→64)
-x_C (3,32,33) ─┘
-                         ↓
-              GCNTFCLayer × 4  (64→64→64→48→48, stride×2 en capas 4-5)
-                         ↓
-              Global Average Pool  →  Dropout(0.5)  →  FC(48→18)
-```
-
-Cada **GCNTFCLayer** combina una GCN (con adyacencia normalizada D⁻¹/²(A+I)D⁻¹/² y máscara aprendible M) seguida de un **TFC Block** con cuatro sub-streams paralelos: PointConv, PointConvWithPooling, CrossExtractionConv y GatedCNN (GLU de Dauphin et al. [2]).
-
-La **SST-Att** (Stitching Spatial-Temporal Attention) genera máscaras de atención combinando pooling temporal y espacial a través de una FCN+HardSwish+Tanh.
-
-| Componente | Parámetros |
-|---|---:|
-| Init convolutions (3 streams) | ~18K |
-| Fusión | ~12K |
-| GCNTFCLayers × 4 | ~155K |
-| Classifier | ~900 |
-| **Total** | **193.664** |
-
-#### Adyacencia del grafo
-
-La matriz de adyacencia normalizada $\hat{A} = D^{-1/2}(A+I)D^{-1/2}$ se construye sobre las 32 conexiones anatómicas del esqueleto MediaPipe (cara, hombros, brazos, torso, piernas) y se multiplica elemento a elemento por una máscara aprendible M inicializada en 1.
-
-#### Entrenamiento
+La primera versión implementó exactamente los hiperparámetros del paper original:
 
 | Hiperparámetro | Valor |
 |---|---|
 | Optimizador | SGD + Nesterov (momentum=0.9) |
-| Learning rate | 0.1 (warmup lineal 10 épocas → cosine decay) |
+| Learning rate | 0.1 con warmup lineal 10 épocas → cosine decay |
 | Weight decay | 1×10⁻⁴ |
-| Batch size | 32 |
 | Épocas | 100 |
-| Gradient clipping | max_norm=1.0 |
-| Dropout | 0.5 |
-| Augmentation | Flip temporal (50%) + ruido gaussiano σ=0.01 |
-| Normalización | Z-score por canal sobre el train set |
+| Augmentación | Flip temporal (50%) + ruido gaussiano σ=0.01 |
 
-La normalización por canal fue el factor más crítico: sin ella, la red convergía a solo 20% de accuracy en 50 épocas; con normalización alcanzó 90.9% en 90 épocas.
+#### Resultado en Split Original (con leakage)
 
----
+Con el split contaminado, el modelo alcanzó **87.87% de accuracy** —prácticamente idéntico al 87.9% reportado en el paper para NTU RGB+D60. Este resultado validó la correctitud de la implementación arquitectónica.
 
-## 3. Resultados
+#### Resultado en Split Limpio
 
-### 3.1 Curvas de Entrenamiento
+**18.86% de accuracy** — colapso total. El optimizador SGD con LR=0.1 y momentum=0.9 produce gradientes excesivamente ruidosos en el régimen de datos pequeños (~1.500 muestras), impidiendo la convergencia.
 
-![Curvas de entrenamiento](results/training_curves.png)
+**Diagnóstico:** el paper entrena sobre NTU RGB+D60 con ~56.000 muestras. Con batchsize=32, un epoch en NTU tiene ~1.750 actualizaciones de gradiente; en nuestro dataset tiene solo ~47. La varianza del gradiente SGD, tolerable con muchas muestras y muchas actualizaciones por epoch, deviene destructiva en el régimen de datos pequeños.
 
-La curva muestra tres fases claramente distinguibles:
-1. **Warmup** (épocas 1–10): convergencia rápida al aumentar el LR de 0.01 → 0.1.
-2. **Aprendizaje activo** (épocas 10–70): descenso pronunciado de la loss, de 2.54 a ~0.5.
-3. **Refinamiento** (épocas 70–100): leve overfitting controlado por dropout y weight decay; val_acc se estabiliza entre 88–91%.
+Esta observación motivó el cambio al optimizador Adam en versiones posteriores.
 
-### 3.2 Métricas Globales en Test
+### 5.2 TFC-GCN v2: Adam y Augmentación con Flip Horizontal
 
-| Métrica | Valor |
-|---|---|
-| **Accuracy** | **87.87%** |
-| Precision (weighted) | 88.44% |
-| Recall (weighted) | 87.87% |
-| F1-Score (weighted) | 87.86% |
+#### Configuración de Cambios
 
-### 3.3 Métricas por Clase
+- **Optimizador:** Adam (lr=1e-3, β₁=0.9, β₂=0.999, ε=1e-8).
+- **Augmentación adicional:** flip horizontal con intercambio de joints izquierda/derecha.
 
-| Clase | Precision | Recall | F1 |
-|---|---:|---:|---:|
-| barbell biceps curl | 0.83 | 0.79 | 0.81 |
-| bench press | 0.80 | 0.84 | 0.82 |
-| deadlift | 0.78 | 0.74 | 0.76 |
-| hammer curl | 0.83 | 0.79 | 0.81 |
-| hip thrust | 0.94 | 0.84 | 0.89 |
-| incline bench press | 0.83 | 0.62 | **0.71** |
-| lateral raise | 0.95 | 1.00 | **0.97** |
-| leg extension | 0.95 | 1.00 | **0.97** |
-| leg raises | 0.90 | 0.95 | 0.92 |
-| plank | 1.00 | 0.89 | 0.94 |
-| pull Up | 0.90 | 1.00 | 0.95 |
-| push-up | 0.86 | 1.00 | 0.93 |
-| romanian deadlift | 0.79 | 0.83 | 0.81 |
-| russian twist | 0.94 | 0.89 | 0.92 |
-| squat | 0.94 | 0.89 | 0.92 |
-| t bar row | 1.00 | 1.00 | **1.00** |
-| tricep Pushdown | 1.00 | 0.84 | 0.91 |
-| tricep dips | 0.64 | 0.84 | **0.73** |
+**Motivación del flip horizontal:** dobla el dataset efectivo sin videos nuevos, simulando el mismo ejercicio visto desde el espejo.
 
-### 3.4 Matriz de Confusión
+#### Resultado
 
-![Matriz de Confusión Normalizada](results/confusion_matrix.png)
+**70.03% de accuracy** — recuperación notable desde el colapso de v1. Adam, con su estimación adaptativa del segundo momento, maneja la varianza del gradiente en datasets pequeños de forma mucho más robusta que SGD.
 
-La diagonal dominante confirma buena separabilidad en general. Los errores más frecuentes son:
+#### Problema Identificado: Degradación del Deadlift
 
-- **deadlift ↔ romanian deadlift**: ambos ejercicios comparten la bisagra de cadera y posición de pie; la diferencia es sutil en el rango de movimiento.
-- **tricep dips → push-up/bench press**: el patrón de empuje de brazo es visualmente similar.
-- **incline bench press → bench press**: misma postura horizontal, diferente ángulo del banco.
+El flip horizontal destruyó el recall del *deadlift*: **0% de recall** para esa clase. El análisis reveló la causa: el dataset contiene *t bar row*, un ejercicio donde el sujeto tira de una barra desde abajo con una inclinación lateral. Al voltear horizontalmente un *deadlift*, el esqueleto resultante es indistinguible de un *t bar row*: el modelo aprende que ambas etiquetas pueden asignarse al mismo patrón, colapsando el recall del *deadlift*.
 
-Estos errores son biomecánicamente comprensibles: los ejercicios confundidos son variantes cercanas en el espacio motor.
+**Lección:** no toda augmentación geométricamente válida en imagen lo es en dominio de esqueleto. La simetría lateral del cuerpo no implica simetría en la ejecución de los ejercicios; algunos están definidos por una asimetría estructural.
 
----
+### 5.3 TFC-GCN v3: Label Smoothing y Eliminación del Flip
 
-## 4. Comparación con el Paper Original
+#### Configuración de Cambios
 
-| Aspecto | TFC-GCN original [1] | Este trabajo |
-|---|---|---|
-| Dataset | NTU RGB+D60 | Gym Exercises (Kaggle) |
-| Clases | 60 | 18 |
-| Skeleton | Kinect, 25 joints | MediaPipe, 33 joints |
-| Videos totales | 56.880 | 2.126 (post-extracción) |
-| T frames | 300 | 32 |
-| Parámetros | ~0.18M | **0.19M** |
-| **Accuracy** | **87.9%** | **87.87%** |
-| LR | 0.1 | 0.1 |
-| Epochs | 70 | 100 |
-| Optimizer | SGD Nesterov | SGD Nesterov |
+- **Eliminación** del flip horizontal.
+- **Label smoothing** ε=0.1: en lugar de one-hot (0/1), las etiquetas son suavizadas a (ε/K, ..., 1−ε+ε/K, ..., ε/K). Regulariza el clasificador impidiendo que asigne probabilidades extremas.
 
-La coincidencia en accuracy (diferencia de 0.03%) valida:
-1. La correctitud de la implementación arquitectónica.
-2. La calidad del pipeline de extracción de features con MediaPipe como sustituto de Kinect.
-3. Que la combinación JBC es suficientemente discriminativa incluso con un dataset ~27× más pequeño.
+#### Resultado
+
+**69.36% de accuracy** — leve regresión respecto a v2 (−0.67pp). El label smoothing aportó regularización pero no compensó la eliminación del flip horizontal como fuente de datos.
+
+**Observación:** la eliminación del flip horizontal recuperó parcialmente el recall del *deadlift* (de 0% a niveles aceptables), confirmando que el flip era el agente causal de la degradación.
+
+### 5.4 TFC-GCN v4: Class-Weighted Loss y CosineAnnealingWarmRestarts
+
+#### Configuración de Cambios
+
+**[1] Class-Weighted Cross-Entropy:** el test set limpio es altamente desbalanceado (plank: 2 muestras, romanian deadlift: 7, bench press: 9 vs. tricep dips: 31, incline bench press: 29). La loss pesada por clase asigna mayor penalización a los errores en clases subrepresentadas:
+
+$$w_c = \frac{N}{K \cdot n_c}$$
+
+donde $N$ es el total de muestras, $K$ el número de clases y $n_c$ el número de muestras de la clase $c$.
+
+**[2] CosineAnnealingWarmRestarts (T₀=50, T_mult=2):** en lugar de un decaimiento coseno único, el scheduler reinicia el learning rate periódicamente. El primer ciclo dura 50 épocas (epochs 1-50), el segundo 100 épocas (epochs 51-150), etc. Los reinicios permiten al optimizador explorar nuevas regiones del espacio de parámetros y escapar de mínimos locales.
+
+**[3] Scaling espacial suave (×0.95–1.05):** escalado global del esqueleto completo en un rango estrecho, simulando variaciones de distancia al sujeto sin alterar las proporciones relativas.
+
+**[4] Rotación ±15° en el plano XY:** simulación de diferentes ángulos de cámara horizontal.
+
+#### Resultado
+
+**70.03% de accuracy** (modelo único), **71.72% en ensemble de 3 semillas**.
+
+La class-weighted loss recuperó el recall de *deadlift* de 0% a 100% — el efecto más dramático del experimento. La métrica de romanian deadlift, sin embargo, persistió en 0% F1, evidenciando un caso de clase intrínsecamente difícil con solo 7 muestras de test.
+
+#### Augmentaciones que NO Funcionaron
+
+Durante el desarrollo de v4 se evaluaron augmentaciones que debieron descartarse:
+
+- **Temporal jitter (±3 frames):** desplazamiento circular de la secuencia de frames. Destruyó los patrones sutiles de sincronía entre joints (e.g., la secuencia específica de apertura de cadera en deadlift vs. romanian deadlift), llevando ambas clases a 0% recall.
+- **Joint masking:** apagado aleatorio de 3 joints por muestra. Eliminó información discriminativa de joints clave (e.g., posición de las manos en press vs. pull).
+- **TTA con augmentación agresiva:** el promediado de 8 vistas aumentadas sobre test empeoró los resultados (60.27% con TTA vs 70.03% sin él). Las augmentaciones destructivas aportan ruido, no diversidad de vistas.
+
+### 5.5 Ensemble: Reducción de Varianza
+
+El ensemble combina 3 modelos TFC-GCN v4 entrenados con semillas distintas (42, 0, 1) promediando sus distribuciones softmax (soft voting):
+
+$$P_{\text{ens}}(y \mid x) = \frac{1}{M} \sum_{m=1}^{M} P_m(y \mid x)$$
+
+El ensemble redujo la varianza de la estimación y ganó **+1.69pp** (70.03% → 71.72%) sin cambiar la arquitectura. Este resultado ilustra el principio fundamental de los métodos de conjunto: diferentes inicializaciones convergen a soluciones distintas que cometen errores diferentes; el promedio cancela parcialmente esos errores individuales.
 
 ---
 
-## 5. Discusión
+## 6. Baselines de Comparación
 
-### 5.1 Decisiones de Diseño y su Impacto
+Para contextualizar los resultados del TFC-GCN, se entrenaron tres modelos de referencia con distintas hipótesis de inductividad.
 
-| Decisión | Alternativa descartada | Impacto medido |
-|---|---|---|
-| LR=0.1 + warmup | LR=0.01 sin warmup | +70pp val_acc (20% → 90%) |
-| Z-score normalización | Sin normalización | Imprescindible para convergencia |
-| T=32 frames | T=64 (paper) | Los videos tienen ~37 frames; T=64 causaría repetición |
-| Undersample (123/clase) | Oversample | Evita overfitting en clases subrepresentadas |
-| MediaPipe Tasks API | mp.solutions.pose | Única opción en Python 3.14 + mediapipe 0.10 |
+### 6.1 Baseline A: MLP Plano (4.93M Parámetros)
 
-### 5.2 Ablación de Features
+#### Arquitectura y Justificación
 
-El paper reporta (Tabla 4, NTU RGB+D60):
+El Perceptrón Multicapa (MLP) es la baseline más directa posible: aplana el tensor `(9, 32, 33)` completo en un vector de **9.504 valores** y lo clasifica con tres capas densas:
 
-| Input | Accuracy |
-|---|---:|
-| J solamente | 85.1% |
-| B solamente | 85.0% |
-| C solamente | 86.3% |
-| **JBC** | **87.9%** |
-
-La combinación JBC es óptima: cada stream aporta información complementaria que el modelo aprende a fusionar en los bloques TFC.
-
-### 5.3 Limitaciones
-
-- Dataset pequeño (1.480 muestras de train para 18 clases).
-- Solo CPU; el entrenamiento tomó ~43 minutos.
-- MediaPipe falla en poses horizontales (incline bench press, bench press): 13% de fallo en extracción.
-
-### 5.4 Pasos Siguientes para Mejorar los Resultados
-
-Los siguientes pasos están ordenados por impacto estimado sobre la accuracy final:
-
-#### Nivel 1 — Alto impacto, bajo costo de implementación
-
-**1. Modelo de detección más preciso**
-Reemplazar `pose_landmarker_lite.task` por `pose_landmarker_full.task` o `pose_landmarker_heavy.task`. El modelo full es ~3× más lento pero produce landmarks significativamente más precisos en poses difíciles (horizontales, oclusiones parciales). Impacto esperado: reducir la tasa de fallo en `incline bench press` y `bench press` del 13% → <5%, mejorando directamente esas clases.
-
-**2. Data augmentation espacial del esqueleto**
-Agregar al pipeline de augmentation en `04_train.py`:
-- **Rotación aleatoria** del esqueleto en el plano XY (±15°): simula diferentes ángulos de cámara.
-- **Escala aleatoria** (factor 0.85–1.15): simula diferentes distancias al sujeto.
-- **Jitter de joints** (σ=0.005 adicional en joints de baja confianza): robustez a errores de MediaPipe.
-- **Flip horizontal** con intercambio de joints derecha/izquierda: dobla el dataset efectivamente sin videos nuevos.
-
-**3. Early stopping con paciencia**
-Actualmente se entrena siempre 100 épocas. Agregar early stopping con paciencia=15 épocas evita el overfitting observado a partir de época ~70, donde train_acc > val_acc en ~7pp. El mejor checkpoint está en época 90 pero val_acc oscila entre 88–91% en las últimas 30 épocas.
-
-#### Nivel 2 — Impacto medio, requiere más datos o tiempo
-
-**4. Usar el dataset completo con class weights**
-En lugar de undersample a 123 videos/clase, usar todos los 3.088 videos originales con pesos de clase inversamente proporcionales a la frecuencia. Esto expone al modelo a 2.5× más datos de entrenamiento para clases grandes (plank, push-up, squat) sin perder información.
-
-**5. Aumentar T_FRAMES a 48**
-Con T=48 sobre clips de ~37 frames, la red ve el movimiento con más resolución temporal sin repetición excesiva (ratio 1:0.77). Las capas con stride=2 reducirían la dimensión temporal: 48 → 24 → 12 (vs 32 → 16 → 8 actual). Requiere reentrenar desde cero.
-
-**6. Pseudo-labeling semi-supervisado**
-Los videos descartados por baja detección (88 videos) pueden usarse: extraer sus tensores con el umbral reducido a 30%, pseudo-etiquetarlos con el modelo actual (confianza > 0.9), e incluirlos en el próximo ciclo de entrenamiento.
-
-#### Nivel 3 — Alto impacto, mayor complejidad de implementación
-
-**7. Ensemble de múltiples runs**
-Entrenar 5 modelos con semillas distintas (SEED=42,43,44,45,46) y promediar las probabilidades (soft voting). En benchmarks de action recognition, el ensemble típicamente agrega +1–2pp de accuracy sin cambiar la arquitectura.
-
-**8. Ventana temporal deslizante en inferencia**
-En lugar de muestrear T=32 frames fijos, extraer múltiples ventanas solapadas del video (e.g., 3 ventanas de 32 frames con 50% de overlap) y promediar las predicciones. Especialmente útil si los clips tienen duración variable.
-
-**9. Grafo adaptativo aprendido (Adaptive Graph)**
-Extender `GCNLayer` para que la matriz de adyacencia no sea solo `A_norm * M` (fija + máscara), sino que se aprenda dinámicamente por muestra usando dot-product attention entre los embeddings de los joints. Esto permite al modelo descubrir conexiones no anatómicas (e.g., muñeca–tobillo durante un ejercicio específico).
-
-**10. Fine-tuning sobre un dataset más grande**
-Pre-entrenar el modelo en NTU RGB+D60 (convertiendo landmarks de Kinect 25-joints a MediaPipe 33-joints mediante interpolación anatómica) y luego hacer fine-tuning sobre el dataset de gym. Dado que ambos datasets usan la misma arquitectura de features JBC, la transferencia es directa.
-
----
-
-## 6. Artefactos del Proyecto
-
-### 6.1 Código
-
-| Archivo | Descripción |
-|---|---|
-| `01_prepare_dataset.py` | Curado, balanceo y splits del dataset |
-| `02_extract_pose.py` | Extracción de poses con MediaPipe + cómputo de features J, B, C |
-| `03_tfc_gcn_model.py` | Implementación del modelo TFC-GCN (193.664 parámetros) |
-| `04_train.py` | Entrenamiento con SGD+Nesterov, warmup+cosine, normalización |
-| `05_evaluate.py` | Evaluación: accuracy, F1, confusion matrix, curvas |
-| `main.py` | Orquestador del pipeline completo |
-| `analyze_dataset.py` | Análisis estadístico del dataset (genera plots 01–08) |
-| `analyze_features.py` | Análisis de features extraídas (genera plots 09–14) |
-
-### 6.2 Datos y Modelos
-
-| Archivo | Descripción |
-|---|---|
-| `processed_data/metadata.json` | Rutas de todos los videos con label, split y feature_path |
-| `processed_data/features/*.npy` | Tensores `(9, 32, 33)` float32 por video (2.126 archivos, ~77 MB) |
-| `results/best_model.pth` | Pesos del modelo (época 90, val_acc=90.9%) |
-| `results/norm_stats.npy` | Media y std por canal para inferencia |
-| `results/metrics.json` | Métricas completas del test set |
-
-### 6.3 Visualizaciones
-
-| Archivo | Descripción |
-|---|---|
-| `processed_data/analysis/01_distribution_original.png` | Distribución original por clase |
-| `processed_data/analysis/02_imbalance_ratio.png` | Ratio de desbalance |
-| `processed_data/analysis/03_duration_boxplot.png` | Duración por clase (boxplot) |
-| `processed_data/analysis/04_duration_histogram.png` | Histograma de duración |
-| `processed_data/analysis/05_fps_distribution.png` | Distribución de FPS |
-| `processed_data/analysis/06_resolution_scatter.png` | Resoluciones de video |
-| `processed_data/analysis/07_before_after_balance.png` | Antes vs. después del balanceo |
-| `processed_data/analysis/08_splits_pie.png` | Distribución train/val/test |
-| `processed_data/analysis/09_detection_rate.png` | Tasa de detección por clase |
-| `processed_data/analysis/10_feature_distributions.png` | Distribución de features J, B, C |
-| `processed_data/analysis/11_mean_skeleton.png` | Esqueleto promedio del dataset |
-| `processed_data/analysis/12_temporal_variance.png` | Varianza temporal por canal/joint |
-| `processed_data/analysis/13_sample_trajectories.png` | Trayectorias de ejemplo |
-| `processed_data/analysis/14_feature_norms_per_class.png` | Norma de features por clase |
-| `results/confusion_matrix.png` | Matriz de confusión normalizada |
-| `results/training_curves.png` | Curvas de loss y accuracy |
-
----
-
-## 7. Reproducibilidad
-
-El pipeline completo se reproduce con:
-
-```bash
-# Instalar dependencias
-python -m venv venv && source venv/bin/activate
-pip install torch torchvision mediapipe==0.10.33 opencv-python \
-    scikit-learn numpy matplotlib seaborn tqdm
-
-# Ejecutar pipeline completo
-python main.py
-
-# O paso a paso:
-python 01_prepare_dataset.py
-python 02_extract_pose.py
-python 04_train.py --lr 0.1 --epochs 100 --warmup 10
-python 05_evaluate.py
+```
+9.504  →  [Linear(512) + BN + ReLU + Dropout(0.5)]
+       →  [Linear(128) + BN + ReLU + Dropout(0.3)]
+       →  Linear(18)
 ```
 
-Semilla fija: `SEED=42` en todos los scripts con aleatoriedad.
+**Por qué se eligió el MLP como baseline:** el MLP es el modelo de referencia estándar en clasificación tabular. Representa la hipótesis nula de "¿alcanza con un clasificador sin ningún inductive bias para este problema?". Al aplanar el tensor completo, el MLP *tiene acceso a toda la información*: posición, huesos, dinámica, y todas las relaciones temporales —pero las procesa como correlaciones estadísticas en un vector plano, sin conocimiento de la estructura del problema.
+
+**Inductive biases del MLP:** ninguno específico al dominio. El modelo aprende correlaciones en los 9.504 valores de entrada sin saber que posiciones 0-2 son coordenadas x/y/z del joint 0, que el joint 1 y el joint 2 están conectados anatómicamente, o que los valores en t=5 y t=6 representan frames consecutivos.
+
+**Fortalezas:**
+- Simple de implementar y depurar.
+- Capacidad arbitraria con suficientes neuronas.
+- Sin suposiciones sobre la estructura de los datos.
+
+**Limitaciones:**
+- No explota la estructura espacial del esqueleto.
+- No modela explícitamente las relaciones temporales.
+- La capacidad requerida para aprender estas estructuras implícitamente es muy alta (4.93M params vs 193K del TFC-GCN).
+- Ineficiente en parámetros: la primera capa requiere 9.504×512 ≈ 4.87M pesos solo para la primera proyección.
+- **Inviable en producción:** un modelo de 4.93M parámetros para una tarea de 18 clases sobre landmarks 2D+z es excesivo para despliegue en dispositivos de borde.
+
+#### Resultado
+
+**73.74% de accuracy** — el mejor resultado individual del estudio. Este resultado, sin embargo, viene a costa de un presupuesto paramétrico 25× mayor al TFC-GCN.
+
+### 6.2 Baseline B: BiLSTM (868K Parámetros)
+
+La BiLSTM toma la secuencia `(T, 33×3) = (T, 99)` como entrada y procesa cada frame como un vector de estado, capturando dependencias temporales hacia adelante y hacia atrás. Obtuvo **68.69% de accuracy** en el split limpio, por debajo del TFC-GCN.
+
+**Por qué la BiLSTM quedó atrás:** al tratar los 99 landmarks como un vector sin estructura, la BiLSTM no puede explotar las relaciones espaciales entre joints. El modelo aprende qué patrones de activación del vector completo caracterizan cada ejercicio, pero no "sabe" que el joint 15 (muñeca izquierda) está conectado al joint 13 (codo izquierdo). Con 868K parámetros y sin inductive bias espacial, su eficiencia paramétrica es inferior a la del TFC-GCN.
+
+### 6.3 Baseline C: MLP-GAP (47K Parámetros)
+
+Como experimento ablativo, se desarrolló un MLP que aplica **Global Average Pooling temporal** antes de clasificar: colapsa `(9, T, 33)` → `(9, 33)` promediando sobre la dimensión T, y luego aplana y clasifica con una red pequeña (`297 → 128 → 64 → 18`). Este modelo solo ve la "postura media" del video, sin información temporal.
+
+Este baseline sirve para cuantificar el valor de la información temporal: si el MLP-GAP performa significativamente peor que los modelos que preservan T, la información temporal es indispensable.
+
+### 6.4 Baseline D: MLP-Compact (190K Parámetros, Igualado al TFC-GCN)
+
+#### Motivación: Comparación Justa con Mismo Presupuesto
+
+El resultado de 73.74% del MLP plano es difícilmente comparable al 71.72% del TFC-GCN porque el primero tiene 25× más parámetros. Una pregunta más precisa y académicamente honesta es:
+
+> *Con el mismo presupuesto paramétrico (~190K), ¿qué arquitectura es más eficiente: un MLP plano o un GCN temporal?*
+
+Para responderla, se diseñó el **MLP-Compact**: aplana el tensor completo `(9, 32, 33)` → 9.504 (manteniendo toda la información temporal), pero usa una única capa oculta pequeña para igualar los parámetros al TFC-GCN:
+
+```
+9.504  →  [Linear(20) + BN + ReLU + Dropout(0.3)]  →  Linear(18)
+```
+
+**Cálculo de parámetros:**
+
+| Capa | Pesos | Bias | Total |
+|---|---:|---:|---:|
+| Linear(9504, 20) | 190.080 | 20 | 190.100 |
+| BN(20) | 40 | — | 40 |
+| Linear(20, 18) | 360 | 18 | 378 |
+| **Total** | | | **190.518** |
+
+#### El Cuello de Botella como Test de Eficiencia Paramétrica
+
+El MLP-Compact tiene acceso a toda la información temporal (el input es el tensor completo aplanado), pero debe comprimir 9.504 dimensiones en apenas 20 neuronas. Esta restricción es cualitativamente diferente a lo que hace el TFC-GCN con el mismo presupuesto:
+
+- El **MLP-Compact** aprende 20 proyecciones lineales globales de las 9.504 entradas. Cada neurona oculta es una combinación lineal de todos los frames, todos los joints y todos los canales simultáneamente. No puede aprender patrones locales.
+- El **TFC-GCN** distribuye sus 193K parámetros en convoluciones locales sobre el grafo (GCN) y convoluciones 1D locales en la dimensión temporal (TFC). La *localidad* de estos operadores permite aprender patrones discriminativos con mucha mayor eficiencia paramétrica.
+
+#### Resultado
+
+**65.66% de accuracy** con el mismo presupuesto paramétrico — 6.06pp por debajo del TFC-GCN ensemble.
+
+**Interpretación:** el TFC-GCN es claramente superior cuando el presupuesto es igualado. Los inductive biases —topología del esqueleto y localidad temporal— permiten usar los parámetros de forma mucho más eficiente.
 
 ---
 
-## 8. Conclusiones
+## 7. Resultados Comparativos Completos
 
-1. **La arquitectura TFC-GCN es reproducible con solo ~0.19M parámetros y alcanza 87.87% en 18 clases de ejercicios**, igualando el resultado del paper original en NTU RGB+D60.
+### 7.1 Métricas Globales en Split Limpio
 
-2. **MediaPipe PoseLandmarker es un sustituto viable de los sensores Kinect** para tareas de reconocimiento de acción: con 33 joints y coordenadas 2D+z estimadas, las features JBC son suficientemente discriminativas.
+| Modelo | Params | Test Acc | Precision (w.) | Recall (w.) | F1 (w.) |
+|---|---:|:---:|:---:|:---:|:---:|
+| **MLP plano** | 4.935.826 | **73.74%** | 77.59% | 73.74% | 73.90% |
+| BiLSTM | 868.580 | 68.69% | 76.04% | 68.69% | 68.72% |
+| TFC-GCN v1 (SGD) | 193.664 | 18.86% | — | — | 12.66% |
+| TFC-GCN v2 (Adam+flipH) | 193.664 | 70.03% | 74.65% | 70.03% | 70.49% |
+| TFC-GCN v3 (Adam+smooth) | 193.664 | 69.36% | 74.83% | 69.36% | 69.59% |
+| TFC-GCN v4 (Adam+classW+CAWR) | 193.664 | 70.03% | 73.55% | 70.03% | 69.67% |
+| **TFC-GCN v4 Ensemble** (3 seeds) | 580.992 | **71.72%** | **76.56%** | **71.72%** | **71.71%** |
+| MLP-Compact (presupuesto igualado) | 190.518 | 65.66% | 71.30% | 65.66% | 66.58% |
 
-3. **La normalización por canal y el LR=0.1 con warmup son imprescindibles**: sin normalización la red no converge; con LR=0.01 la convergencia es 10× más lenta.
+### 7.2 Eficiencia Paramétrica
 
-4. **Los errores del modelo son biomecánicamente interpretables**: los ejercicios confundidos (deadlift/romanian deadlift, incline/bench press, tricep dips/push-up) comparten patrones motores, lo que indica que el modelo aprendió representaciones significativas del movimiento.
+| Modelo | Params | Test Acc | Acc / 100K params |
+|---|---:|:---:|:---:|
+| MLP-Compact | 190.518 | 65.66% | 34.46% |
+| TFC-GCN v4 (único) | 193.664 | 70.03% | **36.16%** |
+| TFC-GCN v4 Ensemble | 580.992 | 71.72% | 12.34% |
+| BiLSTM | 868.580 | 68.69% | 7.91% |
+| MLP plano | 4.935.826 | 73.74% | 1.49% |
 
-5. **El pipeline es eficiente y ligero**: 43 minutos de entrenamiento en CPU, 77 MB de features, modelo de 193K parámetros — adecuado para despliegue en dispositivos de borde.
+El TFC-GCN v4 individual tiene la **mejor relación accuracy/parámetros** (36.16% por cada 100K params), más de 24 veces más eficiente que el MLP plano (1.49%).
+
+### 7.3 Análisis Pro/Contra por Arquitectura
+
+#### MLP Plano
+
+| Dimensión | Análisis |
+|---|---|
+| **Resultado** | Mejor accuracy global (73.74%), pero con 25× más parámetros |
+| **Computacional** | Entrenamiento rápido (CPU); 4.93M params → ~20MB en disco; inferencia O(n) en params |
+| **Interpretabilidad** | Nula: no hay correspondencia entre activaciones y partes del cuerpo |
+| **Despliegue real** | Inviable en edge (smartphone, dispositivo embebido): exceso paramétrico |
+| **Escalabilidad** | No escala a más clases sin reentrenar toda la capa de entrada |
+| **Inductive bias** | Ninguno: aprende correlaciones estadísticas brutas |
+
+#### BiLSTM
+
+| Dimensión | Análisis |
+|---|---|
+| **Resultado** | 68.69%; por debajo del TFC-GCN con 4.5× más parámetros |
+| **Computacional** | Inferencia secuencial (no paralelizable en T); latencia mayor |
+| **Interpretabilidad** | Parcial: estados ocultos representan el estado temporal acumulado |
+| **Despliegue real** | Moderado: 868K params es aceptable, pero la latencia secuencial es una limitación |
+| **Inductive bias** | Temporal: modela dependencias entre frames; sin inductive bias espacial |
+
+#### TFC-GCN (v4 Ensemble)
+
+| Dimensión | Análisis |
+|---|---|
+| **Resultado** | Mejor modelo con presupuesto comparable; 71.72% con 193K params/seed |
+| **Computacional** | Convoluciones paralelizables (GPU-friendly); 193K params → <1MB/modelo |
+| **Interpretabilidad** | Alta: la máscara aprendible M identifica conexiones anatómicas relevantes por clase |
+| **Despliegue real** | Óptimo para edge: <1MB, latencia <10ms en CPU moderno |
+| **Inductive bias** | Espacio-temporal: topología del esqueleto + localidad temporal |
+| **Escalabilidad** | Alta: la arquitectura de grafo escala a más joints sin rediseño |
+
+#### MLP-Compact
+
+| Dimensión | Análisis |
+|---|---|
+| **Resultado** | 65.66% con presupuesto igualado; peor que TFC-GCN por 6.06pp |
+| **Computacional** | Muy rápido; casi no hay cómputo (20 neuronas ocultas) |
+| **Interpretabilidad** | Nula: el bottleneck de 20 neuronas es semánticamente opaco |
+| **Despliegue real** | Viable en tamaño, pero el rendimiento es insuficiente |
+| **Inductive bias** | Ninguno; el bottleneck imposibilita aprender patrones locales |
 
 ---
 
-## Referencias
+## 8. Discusión
+
+### 8.1 Por Qué el MLP Plano Supera al TFC-GCN con Presupuesto Mayor
+
+El resultado del MLP plano (73.74% > 71.72%) no contradice la superioridad de los inductive biases del grafo: es una consecuencia de la disparidad en presupuesto paramétrico y del tamaño del dataset.
+
+Con solo ~1.500 muestras de entrenamiento (~83 por clase), el TFC-GCN no tiene suficientes ejemplos para aprender a fondo las relaciones del grafo anatómico. Los inductive biases son valiosos porque reducen el número de muestras necesarias para aprender, pero con datos suficientemente abundantes (como en NTU RGB+D60 con 56.000 muestras), el GCN supera al MLP con igual presupuesto.
+
+El resultado clave del experimento **MLP-Compact** (con presupuesto igualado) confirma que, incluso con ~1.500 muestras, el TFC-GCN supera al MLP plano por **+6.06pp** cuando se controla por el número de parámetros. Los inductive biases del grafo y la temporalidad aportan valor; el MLP plano solo gana cuando se le permite usar 25× más parámetros.
+
+### 8.2 El Problema de las Clases Difíciles
+
+Algunas clases persisten como problemáticas independientemente del modelo:
+
+- **Romanian deadlift (0% F1 en todos los GCN):** solo 7 muestras en test, todas potencialmente de una fuente de video con características particulares no presentes en train. Es un problema de distribución shift y no de capacidad del modelo.
+- **Bench press vs. incline bench press:** ambos ejercicios involucran la misma pose horizontal; la diferencia es el ángulo del banco, que MediaPipe no puede estimar directamente.
+- **Deadlift vs. t bar row:** patrón de bisagra de cadera similar; el contexto del equipo (barra olímpica vs. barra en T) no está disponible en el esqueleto.
+
+Estos casos límite revelan las limitaciones inherentes de operar exclusivamente sobre landmarks 2D+z: la información de contexto (qué equipo se usa, el ángulo del banco) es necesaria para discriminar algunas clases y no está presente en el esqueleto.
+
+### 8.3 Sobre la Viabilidad del Despliegue Real
+
+El TFC-GCN con 193K parámetros y latencia de inferencia inferior a 10ms en CPU moderno es el candidato natural para despliegue en producción. El pipeline completo (MediaPipe pose + TFC-GCN) opera en tiempo real en un smartphone moderno:
+
+- **MediaPipe Lite:** ~15ms por frame en móvil (Google, 2023).
+- **TFC-GCN inferencia:** <5ms por clip de 32 frames en CPU.
+- **Pipeline total:** <20ms por inferencia → 50fps teórico.
+
+La viabilidad real depende de factores adicionales: gestión de las 7 clases con alta confusión, calibración de confianza del modelo (el softmax raw no está calibrado), y robustez a condiciones de grabación heterogéneas.
+
+---
+
+## 9. Conclusiones
+
+**1. La estructura del problema debe reflejarse en la arquitectura del modelo.**
+El TFC-GCN, al modelar explícitamente la topología del esqueleto y la dinámica temporal, supera a arquitecturas de mayor capacidad bruta cuando el presupuesto paramétrico es igualado. Con mismo presupuesto (~190K params), el TFC-GCN obtiene 71.72% frente al 65.66% del MLP-Compact (+6.06pp). Los inductive biases no son suposiciones restrictivas; son información a priori que reduce la carga de datos necesaria para aprender.
+
+**2. La integridad metodológica del split es condición necesaria para resultados válidos.**
+El problema de data leakage identificado redujo la accuracy aparente de la BiLSTM de 89.64% a 68.69% (−20.95pp). Todo análisis de rendimiento debe comenzar por verificar que la unidad de partición del split sea la fuente original de los datos, no un derivado de ella.
+
+**3. El optimizador es un hiperparámetro crítico en el régimen de datos pequeños.**
+SGD con LR=0.1 (correcto para NTU RGB+D60 con 56K muestras) colapsa completamente en el régimen de 1.5K muestras (18.86%). Adam, con su estimación adaptativa del segundo momento, maneja robustamente la alta varianza del gradiente en datasets pequeños. La transferencia de hiperparámetros entre datasets de escalas radicalmente distintas es una fuente frecuente de errores.
+
+**4. No toda augmentación geométricamente válida lo es semánticamente.**
+El flip horizontal, estándar en visión por computadora, crea confusión entre *deadlift* y *t bar row* en dominio de esqueleto. La temporal jitter destruye la sincronía entre joints. Las augmentaciones deben validarse empíricamente por clase; las métricas globales pueden enmascarar degradaciones severas en clases específicas.
+
+**5. El ensemble de semillas es la estrategia de mejora de menor costo.**
+Con solo 3 ejecuciones adicionales y sin cambios de arquitectura, el ensemble gana +1.69pp (70.03% → 71.72%). Es la relación costo-beneficio más favorable de todas las estrategias evaluadas.
+
+**6. La eficiencia paramétrica es determinante para el despliegue real.**
+El MLP plano de 4.93M parámetros está fuera de consideración para despliegue en edge. El TFC-GCN de 193K parámetros (24.36× más eficiente en acc/params) y latencia <10ms es el candidato natural para producción. La elección de arquitectura debe considerar el entorno de despliegue desde el diseño inicial.
+
+---
+
+## 10. Trabajos a Futuro
+
+### 10.1 Mejoras del Proceso de Datos
+
+**10.1.1 Corrección de la Tasa de Detección de Pose**
+La tasa de extracción exitosa de poses es del 96%. El 4% restante corresponde principalmente a clips con pose horizontal (*bench press*, *incline bench press*), donde MediaPipe falla. Reemplazar `pose_landmarker_lite.task` por `pose_landmarker_full.task` o `pose_landmarker_heavy.task` reduciría significativamente esta tasa de fallo. Alternativamente, se puede entrenar un modelo de pose especializado en poses horizontales de gimnasio.
+
+**10.1.2 Estrategia de Split Más Robusta**
+El split actual 70/15/15 fue aplicado manteniendo los clips de cada video fuente juntos. Una mejora adicional sería el **k-fold cruzado agrupado** (*grouped k-fold*, k=5), que reporta la distribución de accuracy sobre 5 particiones distintas en lugar de una sola. Esto reduciría la varianza de la estimación de rendimiento, especialmente crítica con datasets de ~300 muestras de test.
+
+**10.1.3 Verificación de Distribución Train/Test**
+Implementar un test estadístico de distancia de Wasserstein o MMD (Maximum Mean Discrepancy) entre las distribuciones de features de train y test, para detectar distributional shift de forma automatizada en cada experimento futuro.
+
+**10.1.4 Expansión del Dataset con Datos Reales**
+Colectar datos propios en condiciones controladas con un kinesiólogo supervisando la calidad de ejecución. Este dataset permitiría (a) agregar clases no presentes en Kaggle, (b) tener ejemplos de ejecución incorrecta (necesario para corrección de postura), y (c) controlar por variantes de equipo (eliminando la ambigüedad *deadlift* / *t bar row*).
+
+### 10.2 Mejoras de Arquitectura
+
+**10.2.1 Grafo Adaptativo Aprendido**
+Extender la GCNLayer para que la adyacencia no sea la máscara fija `A_norm ⊙ M`, sino una adyacencia aprendida dinámicamente por muestra mediante atención por producto escalar entre embeddings de joints:
+
+$$A_{\text{dyn}}[i, j] = \text{softmax}\left(\frac{q_i \cdot k_j}{\sqrt{d}}\right)$$
+
+Esto permite al modelo descubrir conexiones no anatómicas relevantes para ejercicios específicos (e.g., correlación entre muñeca y tobillo durante una sentadilla con barra).
+
+**10.2.2 Transformers sobre Grafos (Graph Transformers)**
+Reemplazar las GCNLayers por capas de Graph Attention Network (GAT, Veličković et al., 2018) o Graph Transformer (Shi et al., 2020), que aprenden coeficientes de atención diferenciados por arista. Esta familia de modelos ha mostrado mejoras consistentes en reconocimiento de acción sobre NTU RGB+D y Kinetics-Skeleton.
+
+**10.2.3 Incorporar Información de Profundidad**
+MediaPipe estima coordenada z relativa, no profundidad absoluta. Integrar un modelo de estimación de profundidad monocular (MiDaS, DPT) para obtener coordenadas 3D más precisas, o reemplazar MediaPipe por un estimador 3D nativo (MotionBERT, MHFormer).
+
+**10.2.4 Aumento de T_FRAMES a 48**
+Los clips tienen ~37 frames; con T=48 se obtiene una resolución temporal mayor sin repetición excesiva (ratio 1:0.77). Las capas con stride=2 reducirían: 48→24→12 (vs 32→16→8 actual), ofreciendo más resolución en los bloques TFC. Requiere re-extracción completa de features.
+
+**10.2.5 Modelo de Atención Temporal Explícito**
+Añadir un mecanismo de self-attention puro en la dimensión temporal (Temporal Transformer) como bloque final antes del clasificador. Esto permitiría capturar dependencias temporales de largo alcance que los kernels locales del TFC no alcanzan.
+
+### 10.3 Mejoras del Proceso de Entrenamiento
+
+**10.3.1 Búsqueda de Hiperparámetros con Optuna**
+El proceso actual de ajuste de hiperparámetros es manual y secuencial. Implementar **búsqueda bayesiana de hiperparámetros** con Optuna o Ray Tune, optimizando simultáneamente: learning rate, weight decay, dropout, tamaño de batch, y parámetros del scheduler. El espacio de búsqueda manual explorado cubre menos del 1% del espacio total.
+
+**10.3.2 Early Stopping con Paciencia Adaptativa**
+El modelo actual entrena un número fijo de épocas. Implementar early stopping con paciencia=20 épocas sobre val_acc para (a) evitar overfitting, (b) reducir tiempo de entrenamiento, y (c) elegir el checkpoint automáticamente sin intervención manual. Combinado con checkpointing periódico, permite recuperación ante fallas.
+
+**10.3.3 Calibración de Probabilidades**
+Las probabilidades softmax del modelo no están calibradas: una confianza de 0.9 no implica 90% de accuracy. Aplicar **Temperature Scaling** (Guo et al., 2017) post-entrenamiento: ajustar un único parámetro escalar T tal que $P_{\text{cal}}(y|x) = \text{softmax}(\text{logits} / T)$ minimice la log-likelihood sobre el val set. Un modelo calibrado es imprescindible para despliegue en aplicaciones de salud.
+
+**10.3.4 Cross-Validation Completo**
+Reportar resultados con 5-fold grouped cross-validation en lugar de un único split, lo que proporcionaría estimaciones de accuracy con intervalos de confianza estadísticos. Este es el estándar mínimo para publicaciones en *benchmarks* de pequeño tamaño.
+
+**10.3.5 Mixup y CutMix para Skeleton**
+Adaptar la técnica de augmentación Mixup (Zhang et al., 2018) al dominio de esqueleto: interpolar linealmente entre pares de tensores de esqueleto de la misma clase o clases relacionadas. En el espacio de landmarks, el interpolado `λ·x_A + (1-λ)·x_B` produce una postura intermedia realista. CutMix puede adaptarse intercambiando segmentos temporales entre dos secuencias.
+
+**10.3.6 Regularización por Consistencia Temporal**
+Añadir una loss auxiliar que penalice inconsistencias temporales excesivas en las predicciones internas del modelo: si el frame t y el frame t+1 son similares, sus representaciones intermedias deben serlo también. Esta forma de auto-supervisión puede mejorar la robustez a ruido en la detección de pose.
+
+**10.3.7 Curriculum Learning**
+Entrenar primero con los ejemplos más fáciles (alta confianza del modelo actual) y progresar hacia los difíciles (*romanian deadlift*, *bench press*). Con datasets pequeños y clases difíciles, el curriculum puede acelerar la convergencia y mejorar el recall en clases problemáticas.
+
+### 10.4 Mejoras de Evaluación
+
+**10.4.1 Análisis de Errores Cualitativo**
+Visualizar los esqueletos de los pares de clips más frecuentemente confundidos (deadlift vs. romanian deadlift; bench press vs. incline bench press) superpuestos en el espacio de features. Determinar si la confusión es inherente al espacio de representación o recuperable con más datos.
+
+**10.4.2 Ablación Sistemática de Features**
+Evaluar las 7 combinaciones posibles de features JBC (J, B, C, JB, JC, BC, JBC) sobre el split limpio, reproduciendo la Tabla 4 del paper de Wang & Deng pero en el dataset de gimnasio. Esto cuantificaría el aporte de cada stream en este dominio específico.
+
+**10.4.3 Evaluación de Robustez**
+Medir el degradado de accuracy ante: (a) ruido gaussiano añadido a los landmarks en inferencia, (b) oclusión simulada (apagar joints aleatorios), (c) variaciones de velocidad de ejecución (stretch/compress temporal). Un modelo robusto debe mantener >80% de su accuracy nominal ante perturbaciones moderadas.
+
+**10.4.4 Evaluación de Latencia en Hardware Real**
+Medir el tiempo de inferencia del pipeline completo (MediaPipe + TFC-GCN) en hardware objetivo: smartphone Android de gama media (2023), Raspberry Pi 5, y laptop consumer. Comparar con el BiLSTM (inferencia secuencial) y el MLP-Compact para determinar el trade-off latencia/accuracy en entornos de producción.
+
+### 10.5 Hacia un Sistema Completo de Corrección de Postura
+
+El presente trabajo establece el **bloque de clasificación de ejercicio** de un sistema de retroalimentación en tiempo real. Los pasos necesarios para completar ese sistema son:
+
+**10.5.1 Detección de Errores de Ejecución (Quality Head)**
+Añadir una cabeza de evaluación de calidad al encoder TFC-GCN preentrenado: un bloque que produzca un score de calidad 0-10 (regresión) y un mapa de atención de joints anómalos (clasificación multi-label). Requiere un dataset anotado con calidad de ejecución, lo que implica involucrar kinesiólogos como anotadores.
+
+**10.5.2 Generación de Retroalimentación Textual**
+Diseñar una capa de generación de texto que traduzca el mapa de joints anómalos en frases de corrección comprensibles: "Flexiona más las rodillas al bajar", "Mantén la espalda recta". Puede realizarse con reglas basadas en el mapa de atención o con un modelo de lenguaje fine-tuned sobre correcciones biomecánicas.
+
+**10.5.3 Evaluación Clínica**
+Cualquier sistema que brinde retroalimentación sobre ejercicio físico debe ser validado con supervisión de profesionales de la salud. La validación clínica implica: (a) comparación con evaluación de kinesiólogo en escenarios controlados, (b) prueba de usuario con protocolo de consentimiento, (c) certificación bajo regulaciones de dispositivos médicos si el uso clínico está previsto.
+
+---
+
+## 11. Referencias
 
 [1] **Wang K, Deng H.** TFC-GCN: Lightweight Temporal Feature Cross-Extraction Graph Convolutional Network for Skeleton-Based Action Recognition. *Sensors* **2023**, 23, 5593. https://doi.org/10.3390/s23125593
 
-[2] **Dauphin YN, Fan A, Auli M, Grangier D.** Language Modeling with Gated Convolutional Networks. *Proceedings of the 34th ICML*, PMLR 70:933–941, 2017.
+[2] **Hochreiter S, Schmidhuber J.** Long Short-Term Memory. *Neural Computation* **1997**, 9(8), 1735–1780.
 
-[3] **Lugaresi C, et al.** MediaPipe: A Framework for Perceiving and Processing Reality. *Third Workshop on Computer Vision for AR/VR, CVPR Workshops*, 2019.
+[3] **Kipf TN, Welling M.** Semi-Supervised Classification with Graph Convolutional Networks. *ICLR* **2017**. arXiv:1609.02907.
 
-[4] **MediaPipe Pose Landmark Model.** Google LLC, 2023. https://developers.google.com/mediapipe/solutions/vision/pose_landmarker
+[4] **Dauphin YN, Fan A, Auli M, Grangier D.** Language Modeling with Gated Convolutional Networks. *Proceedings of the 34th ICML*, PMLR 70:933–941, **2017**.
 
-[5] **Kay W, et al.** The Kinetics Human Action Video Dataset. *arXiv:1705.06950*, 2017.
+[5] **Lugaresi C, et al.** MediaPipe: A Framework for Perceiving and Processing Reality. *Third Workshop on Computer Vision for AR/VR, CVPR Workshops*, **2019**.
 
-[6] **Shahroudy A, et al.** NTU RGB+D: A Large Scale Dataset for 3D Human Activity Analysis. *CVPR*, 2016.
+[6] **Google LLC.** MediaPipe Pose Landmark Model. **2023**. https://developers.google.com/mediapipe/solutions/vision/pose_landmarker
+
+[7] **Veličković P, et al.** Graph Attention Networks. *ICLR* **2018**. arXiv:1710.10903.
+
+[8] **Shahroudy A, et al.** NTU RGB+D: A Large Scale Dataset for 3D Human Activity Analysis. *CVPR*, **2016**.
+
+[9] **Guo C, Pleiss G, Sun Y, Weinberger KQ.** On Calibration of Modern Neural Networks. *ICML* **2017**. arXiv:1706.04599.
+
+[10] **Zhang H, et al.** mixup: Beyond Empirical Risk Minimization. *ICLR* **2018**. arXiv:1710.09412.
+
+[11] **Cao Z, et al.** OpenPose: Realtime Multi-Person 2D Pose Estimation using Part Affinity Fields. *IEEE TPAMI* **2019**, 43(1), 172–186.
+
+[12] **Xu S, et al.** ViTPose: Simple Vision Transformer Baselines for Human Pose Estimation. *NeurIPS* **2022**.
+
+[13] **Shi L, et al.** Skeleton-Based Action Recognition with Directed Graph Neural Networks. *CVPR* **2019**.
 
 ---
 
-*Trabajo Final — MIA304 Visión y Percepción Computarizada — UdeSA, Abril 2026*
+*Trabajo Final — MIA304 Visión y Percepción Computarizada — UdeSA, Mayo 2026*

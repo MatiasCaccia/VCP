@@ -1,0 +1,31 @@
+Baseline D — MLP-Compact
+Accuracy:  0.6566
+Precision: 0.7130
+Recall:    0.6566
+F1-Score:  0.6658
+Parámetros: 190,518
+
+                     precision    recall  f1-score   support
+
+barbell biceps curl       0.62      0.53      0.57        15
+        bench press       0.24      0.56      0.33         9
+           deadlift       0.54      0.70      0.61        10
+        hammer curl       0.50      0.67      0.57         9
+         hip thrust       0.76      0.95      0.84        20
+incline bench press       0.86      0.41      0.56        29
+      lateral raise       0.77      1.00      0.87        10
+      leg extension       0.94      0.88      0.91        17
+         leg raises       0.77      0.67      0.71        15
+              plank       0.17      0.50      0.25         2
+            pull Up       0.71      0.89      0.79        19
+            push-up       1.00      0.87      0.93        15
+  romanian deadlift       0.06      0.14      0.09         7
+      russian twist       1.00      0.80      0.89        10
+              squat       0.94      0.65      0.77        26
+          t bar row       0.46      0.25      0.32        24
+    tricep Pushdown       0.77      0.79      0.78        29
+        tricep dips       0.59      0.55      0.57        31
+
+           accuracy                           0.66       297
+          macro avg       0.65      0.66      0.63       297
+       weighted avg       0.71      0.66      0.67       297
