@@ -40,6 +40,8 @@ The pipeline extracts 33 body landmarks per frame with **MediaPipe PoseLandmarke
 
 **Parameter efficiency:** TFC-GCN v4 achieves **36.2% accuracy per 100K params** vs. 1.5% for the flat MLP — 24× more efficient. When matched at ~190K params, the GCN beats MLP-Compact by +6.06pp, confirming that graph inductive biases provide genuine value.
 
+![Model comparison — clean split](TP/INFORME/figures/fig08_model_comparison.png)
+
 ---
 
 ## Pipeline
