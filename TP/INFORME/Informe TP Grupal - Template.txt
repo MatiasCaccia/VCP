@@ -1,0 +1,27 @@
+﻿Visión y Percepción Computarizada
+Trabajo Práctico Grupal
+
+
+Título del trabajo
+	
+
+	Grupo N°
+	
+
+	Integrantes
+	Integrante 1 / Integrante 2 / Integrante 3
+	________________
+
+
+1. Introducción y descripción del problema
+Presentar el problema abordado; contexto, motivación, objetivos, etc. 
+2. Datos utilizados
+Describir los datos utilizados: características principales, tamaño, formato y cualquier preprocesamiento que hayan aplicado.
+3. Métodos
+Describir la arquitectura o los métodos utilizados, las decisiones de diseño que tomaron, fundamentos teóricos que las sustentan, etc.
+4. Resultados
+Presentar los resultados obtenidos en tablas y/o gráficos. Indicar las métricas que se utilizaron y justificar la elección de cada una. Analizar/discutir los resultados.
+5. Conclusiones
+Sintetizar los principales hallazgos del trabajo. Identificar limitaciones, posibles líneas de extensión o trabajo futuro, etc.
+Referencias
+[1] Autor, A. (año). Título del paper. Conferencia/Journal. doi o URL.
